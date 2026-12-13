@@ -1,0 +1,114 @@
+name: Build & Release fClient (Linux & Windows)
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag (e.g. v3.1.1-fclient.1)'
+        required: false
+        default: ''
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake ninja-build g++ python3 cargo rustc pkg-config \
+            libsdl2-dev libfreetype-dev libcurl4-openssl-dev libsqlite3-dev \
+            libglew-dev zlib1g-dev libpng-dev libwavpack-dev libopusfile-dev \
+            libvulkan-dev glslang-tools spirv-tools libnotify-dev
+
+      - name: Configure CMake
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DAUTOUPDATE=ON -DWEBSOCKETS=OFF -DDISCORD=OFF
+
+      - name: Build DDNet (fClient)
+        run: cmake --build build --target DDNet
+
+      - name: Package Linux release
+        run: |
+          mkdir -p dist/fclient-linux-x86_64
+          cp build/DDNet dist/fclient-linux-x86_64/
+          cp -r data dist/fclient-linux-x86_64/
+          cp storage.cfg dist/fclient-linux-x86_64/ || true
+          tar -czf fclient-linux-x86_64.tar.gz -C dist fclient-linux-x86_64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fclient-linux-x86_64
+          path: fclient-linux-x86_64.tar.gz
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Ninja
+        uses: seanmiddleditch/gha-setup-ninja@v5
+
+      - name: Configure CMake (Windows)
+        shell: cmd
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release ^
+            -DAUTOUPDATE=ON -DWEBSOCKETS=OFF -DDISCORD=OFF
+
+      - name: Build DDNet (fClient)
+        shell: cmd
+        run: cmake --build build --target DDNet
+
+      - name: Package Windows release
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/fclient-windows-x86_64
+          Copy-Item build/DDNet.exe dist/fclient-windows-x86_64/
+          Copy-Item build/*.dll dist/fclient-windows-x86_64/ -ErrorAction SilentlyContinue
+          Copy-Item -Recurse data dist/fclient-windows-x86_64/
+          if (Test-Path storage.cfg) { Copy-Item storage.cfg dist/fclient-windows-x86_64/ }
+          Compress-Archive -Path dist/fclient-windows-x86_64 -DestinationPath fclient-windows-x86_64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fclient-windows-x86_64
+          path: fclient-windows-x86_64.zip
+
+  publish-release:
+    needs: [build-linux, build-windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Determine release tag
+        id: tag
+        run: |
+          if [ -n "${{ github.event.inputs.release_tag }}" ]; then
+            echo "TAG=${{ github.event.inputs.release_tag }}" >> $GITHUB_OUTPUT
+          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            echo "TAG=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+          else
+            echo "TAG=v3.1.1-fclient-$(date +%Y%m%d%H%M)" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.TAG }}
+          name: fClient ${{ steps.tag.outputs.TAG }}
+          body: |
+            Build automático de **fClient** (basado en BestClient / DDNet) para Linux y Windows.
+          files: |
+            artifacts/fclient-linux-x86_64/fclient-linux-x86_64.tar.gz
+            artifacts/fclient-windows-x86_64/fclient-windows-x86_64.zip
