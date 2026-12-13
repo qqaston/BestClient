@@ -808,6 +808,7 @@ public:
 		PAGE_NETWORK,
 		PAGE_GHOST,
 		PAGE_CHANGELOG, // bestclient
+		PAGE_SAVED_MAPS, // bestclient
 
 		PAGE_LENGTH,
 	};
@@ -878,6 +879,7 @@ public:
 		// bestclient
 		SMALL_TAB_BROWSER_FRIENDS,
 		SMALL_TAB_CHANGELOG, // bestclient
+		SMALL_TAB_SAVED_MAPS, // bestclient
 
 		SMALL_TAB_LENGTH,
 	};
@@ -1028,6 +1030,7 @@ private:
 	// bestclient
 	void RenderSettingsBestClientInfo(CUIRect MainView); // bestclient
 	void RenderChangelog(CUIRect MainView); // bestclient
+	void RenderSavedMaps(CUIRect MainView); // bestclient
 	void RenderSettingsBestClientConfigPresets(CUIRect MainView); // bestclient
 	void RenderSettingsBestClientChatMediaBlock(CUIRect &Column); // bestclient
 	void RenderPopupStylePicker(CUIRect Box); // bestclient

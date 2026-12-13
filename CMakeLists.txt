@@ -3068,6 +3068,9 @@ if(CLIENT)
     components/bestclient/gif_bubbles.cpp
     components/bestclient/gif_bubbles.h
     components/bestclient/ego_finished_maps.cpp
+    components/bestclient/saved_maps.cpp
+    components/bestclient/saved_maps.h
+    components/bestclient/menus_saved_maps.cpp
     components/bestclient/ego_finished_maps.h
     components/bestclient/legit_finished_maps.cpp
     components/bestclient/legit_finished_maps.h

@@ -636,6 +636,15 @@ void CMenus::RenderMenubar(CUIRect Box, IClient::EClientState ClientState)
 			NewPage = PAGE_CHANGELOG;
 		}
 		Ui()->DoToolTip(&s_ChangelogButton, &Button, BcLocalize("Changelog"));
+
+		Box.VSplitRight(10.0f, &Box, nullptr);
+		Box.VSplitRight(33.0f, &Box, &Button);
+		static CButtonContainer s_SavedMapsButton;
+		if(DoButton_MenuTab(&s_SavedMapsButton, FontIcon::BOOKMARK, ActivePage == PAGE_SAVED_MAPS, &Button, IGraphics::CORNER_T, &m_aAnimatorsSmallPage[SMALL_TAB_SAVED_MAPS]))
+		{
+			NewPage = PAGE_SAVED_MAPS;
+		}
+		Ui()->DoToolTip(&s_SavedMapsButton, &Button, BcLocalize("Saved Maps"));
 		// bestclient
 
 		Box.VSplitRight(10.0f, &Box, nullptr);
@@ -832,6 +841,35 @@ void CMenus::RenderMenubar(CUIRect Box, IClient::EClientState ClientState)
 				NewPage = PAGE_CHANGELOG;
 			}
 			Ui()->DoToolTip(&s_ChangelogButton, &Button, BcLocalize("Changelog"));
+
+			if(Box.w >= 10.0f + 33.0f)
+			{
+				Box.VSplitRight(10.0f, &Box, nullptr);
+				Box.VSplitRight(33.0f, &Box, &Button);
+				static CButtonContainer s_SavedMapsButton;
+				if(DoButton_MenuTab(&s_SavedMapsButton, FontIcon::BOOKMARK, ActivePage == PAGE_SAVED_MAPS, &Button, IGraphics::CORNER_T, &m_aAnimatorsSmallPage[SMALL_TAB_SAVED_MAPS]))
+				{
+					NewPage = PAGE_SAVED_MAPS;
+				}
+				Ui()->DoToolTip(&s_SavedMapsButton, &Button, BcLocalize("Saved Maps"));
+			}
+
+			if(Box.w >= 10.0f + 33.0f)
+			{
+				const char *pCurMap = Client()->ServerInfo().m_aMap;
+				if(pCurMap && pCurMap[0])
+				{
+					Box.VSplitRight(10.0f, &Box, nullptr);
+					Box.VSplitRight(33.0f, &Box, &Button);
+					const bool IsSaved = GameClient()->m_SavedMaps.IsSaved(pCurMap);
+					static CButtonContainer s_QuickSaveMapButton;
+					if(DoButton_MenuTab(&s_QuickSaveMapButton, FontIcon::STAR, IsSaved, &Button, IGraphics::CORNER_T))
+					{
+						GameClient()->m_SavedMaps.ToggleSaveMap(pCurMap);
+					}
+					Ui()->DoToolTip(&s_QuickSaveMapButton, &Button, IsSaved ? BcLocalize("Map Saved (Click to Remove)") : BcLocalize("Quick Save Current Map"));
+				}
+			}
 
 			TextRender()->SetRenderFlags(0);
 			TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
@@ -1285,6 +1323,10 @@ void CMenus::Render()
 			{
 				RenderChangelog(MainView);
 			}
+			else if(m_MenuPage == PAGE_SAVED_MAPS)
+			{
+				RenderSavedMaps(MainView);
+			}
 			// bestclient
 			else
 			{
@@ -1348,6 +1390,10 @@ void CMenus::Render()
 			else if(m_GamePage == PAGE_CHANGELOG)
 			{
 				RenderChangelog(MainView);
+			}
+			else if(m_GamePage == PAGE_SAVED_MAPS)
+			{
+				RenderSavedMaps(MainView);
 			}
 			// bestclient
 			else
