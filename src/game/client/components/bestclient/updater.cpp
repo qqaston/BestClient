@@ -147,7 +147,7 @@ static int ScoreArchiveAsset(const char *pAssetName)
 		return -1;
 
 	const std::string Lower = ToLowerAscii(pAssetName);
-	if(Lower.find("bestclient") == std::string::npos)
+	if(Lower.find("fclient") == std::string::npos && Lower.find("bestclient") == std::string::npos)
 		return -1;
 
 #if defined(CONF_FAMILY_WINDOWS)
@@ -170,12 +170,12 @@ static int ScoreArchiveAsset(const char *pAssetName)
 	int Score = 100;
 
 #if defined(CONF_FAMILY_WINDOWS)
-	if(Lower == "bestclient-windows.zip")
+	if(Lower == "fclient-windows-x86_64.zip" || Lower == "bestclient-windows.zip")
 		Score += 200;
 	if(Lower.find("x64") != std::string::npos || Lower.find("64") != std::string::npos || Lower.find("amd64") != std::string::npos)
 		Score += 20;
 #elif defined(CONF_PLATFORM_LINUX)
-	if(Lower == "bestclient-linux.tar.xz")
+	if(Lower == "fclient-linux-x86_64.tar.xz" || Lower == "bestclient-linux.tar.xz")
 		Score += 200;
 #endif
 
