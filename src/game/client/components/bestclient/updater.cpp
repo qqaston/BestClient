@@ -59,17 +59,6 @@ static std::string ToLowerAscii(const char *pStr)
 	return Lower;
 }
 
-static const char *GetReleaseVersionString(const json_value *pJson)
-{
-	if(!pJson || pJson->type != json_object)
-		return nullptr;
-
-	const char *pVersion = json_string_get(json_object_get(pJson, "tag_name"));
-	if(!pVersion)
-		pVersion = json_string_get(json_object_get(pJson, "name"));
-	return pVersion;
-}
-
 static void NormalizeVersionString(const char *pVersion, char *pBuf, int BufSize)
 {
 	if(BufSize <= 0)
@@ -235,34 +224,56 @@ static bool ParseReleaseObject(const json_value *pJson, char *pVersion, int Vers
 	return true;
 }
 
+static bool IsDraftOrPrerelease(const json_value *pJson)
+{
+	if(!pJson || pJson->type != json_object)
+		return true;
+	const json_value *pDraft = json_object_get(pJson, "draft");
+	if(pDraft && pDraft->type == json_boolean && json_boolean_get(pDraft))
+		return true;
+	const json_value *pPrerelease = json_object_get(pJson, "prerelease");
+	if(pPrerelease && pPrerelease->type == json_boolean && json_boolean_get(pPrerelease))
+		return true;
+	return false;
+}
+
 static bool ParseLatestRelease(json_value *pJson, char *pVersion, int VersionSize, char *pArchiveName, int ArchiveNameSize, char *pArchiveUrl, int ArchiveUrlSize)
 {
 	if(!pJson)
 		return false;
 
 	if(pJson->type == json_object)
+	{
+		if(IsDraftOrPrerelease(pJson))
+			return false;
 		return ParseReleaseObject(pJson, pVersion, VersionSize, pArchiveName, ArchiveNameSize, pArchiveUrl, ArchiveUrlSize);
+	}
 
 	if(pJson->type == json_array)
 	{
-		const json_value *pBestRelease = nullptr;
-		char aBestVersion[64] = "";
+		bool Found = false;
 		for(int i = 0; i < json_array_length(pJson); ++i)
 		{
 			const json_value *pRelease = json_array_get(pJson, i);
-			const char *pReleaseVersion = GetReleaseVersionString(pRelease);
-			if(!pReleaseVersion)
+			if(IsDraftOrPrerelease(pRelease))
 				continue;
 
-			if(!pBestRelease || CompareVersionStrings(pReleaseVersion, aBestVersion) > 0)
+			char aCandVersion[64] = "";
+			char aCandArchiveName[128] = "";
+			char aCandArchiveUrl[2048] = "";
+			if(!ParseReleaseObject(pRelease, aCandVersion, sizeof(aCandVersion), aCandArchiveName, sizeof(aCandArchiveName), aCandArchiveUrl, sizeof(aCandArchiveUrl)))
+				continue;
+
+			if(!Found || CompareVersionStrings(aCandVersion, pVersion) > 0)
 			{
-				pBestRelease = pRelease;
-				str_copy(aBestVersion, pReleaseVersion, sizeof(aBestVersion));
+				Found = true;
+				str_copy(pVersion, aCandVersion, VersionSize);
+				str_copy(pArchiveName, aCandArchiveName, ArchiveNameSize);
+				str_copy(pArchiveUrl, aCandArchiveUrl, ArchiveUrlSize);
 			}
 		}
 
-		if(pBestRelease)
-			return ParseReleaseObject(pBestRelease, pVersion, VersionSize, pArchiveName, ArchiveNameSize, pArchiveUrl, ArchiveUrlSize);
+		return Found;
 	}
 
 	return false;

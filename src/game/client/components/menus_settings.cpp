@@ -150,6 +150,7 @@ void CMenus::RenderSettings(CUIRect MainView)
 			Localize("Assets"),
 			TCLocalize("TClient"), // TClient
 			Localize("BestClient"), // bestclient
+			"FClient", // fclient
 			Localize("Profiles"), // TClient
 			Localize("Configs"), // TClient
 			Localize("Credits")};
@@ -194,7 +195,7 @@ void CMenus::RenderSettings(CUIRect MainView)
 		if(UpdateReady)
 		{
 			TextRender()->TextColor(0.7f, 1.0f, 0.7f, 1.0f);
-			Ui()->DoLabel(&RestartBar, Localize("BestClient update downloaded! Restart to apply."), 14.0f, TEXTALIGN_ML);
+			Ui()->DoLabel(&RestartBar, Localize("fClient update downloaded! Restart to apply."), 14.0f, TEXTALIGN_ML);
 			TextRender()->TextColor(1.0f, 1.0f, 1.0f, 1.0f);
 		}
 		else

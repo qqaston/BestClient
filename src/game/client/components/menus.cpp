@@ -645,6 +645,18 @@ void CMenus::RenderMenubar(CUIRect Box, IClient::EClientState ClientState)
 			NewPage = PAGE_SAVED_MAPS;
 		}
 		Ui()->DoToolTip(&s_SavedMapsButton, &Button, BcLocalize("Saved Maps"));
+
+		if(Box.w >= 10.0f + 33.0f)
+		{
+			Box.VSplitRight(10.0f, &Box, nullptr);
+			Box.VSplitRight(33.0f, &Box, &Button);
+			static CButtonContainer s_NotesButton;
+			if(DoButton_MenuTab(&s_NotesButton, FontIcon::PEN_TO_SQUARE, ActivePage == PAGE_NOTES, &Button, IGraphics::CORNER_T, &m_aAnimatorsSmallPage[SMALL_TAB_NOTES]))
+			{
+				NewPage = PAGE_NOTES;
+			}
+			Ui()->DoToolTip(&s_NotesButton, &Button, "Anotador");
+		}
 		// bestclient
 
 		Box.VSplitRight(10.0f, &Box, nullptr);
@@ -856,19 +868,14 @@ void CMenus::RenderMenubar(CUIRect Box, IClient::EClientState ClientState)
 
 			if(Box.w >= 10.0f + 33.0f)
 			{
-				const char *pCurMap = Client()->ServerInfo().m_aMap;
-				if(pCurMap && pCurMap[0])
+				Box.VSplitRight(10.0f, &Box, nullptr);
+				Box.VSplitRight(33.0f, &Box, &Button);
+				static CButtonContainer s_NotesButton;
+				if(DoButton_MenuTab(&s_NotesButton, FontIcon::PEN_TO_SQUARE, ActivePage == PAGE_NOTES, &Button, IGraphics::CORNER_T, &m_aAnimatorsSmallPage[SMALL_TAB_NOTES]))
 				{
-					Box.VSplitRight(10.0f, &Box, nullptr);
-					Box.VSplitRight(33.0f, &Box, &Button);
-					const bool IsSaved = GameClient()->m_SavedMaps.IsSaved(pCurMap);
-					static CButtonContainer s_QuickSaveMapButton;
-					if(DoButton_MenuTab(&s_QuickSaveMapButton, FontIcon::STAR, IsSaved, &Button, IGraphics::CORNER_T))
-					{
-						GameClient()->m_SavedMaps.ToggleSaveMap(pCurMap);
-					}
-					Ui()->DoToolTip(&s_QuickSaveMapButton, &Button, IsSaved ? BcLocalize("Map Saved (Click to Remove)") : BcLocalize("Quick Save Current Map"));
+					NewPage = PAGE_NOTES;
 				}
+				Ui()->DoToolTip(&s_NotesButton, &Button, "Anotador");
 			}
 
 			TextRender()->SetRenderFlags(0);
@@ -1190,8 +1197,16 @@ void CMenus::Render()
 	Ui()->MapScreen();
 	Ui()->SetMouseSlow(false);
 	// bestclient
-	const bool ServerBrowserPage = m_MenuPage >= PAGE_INTERNET && m_MenuPage <= PAGE_FAVORITE_COMMUNITY_5;
-	if(!ServerBrowserPage || g_Config.m_BcServerMapPreview == 0)
+	const IClient::EClientState PreviewClientState = Client()->State();
+	const bool ServerBrowserPage =
+		(PreviewClientState == IClient::STATE_OFFLINE && !m_ShowStart && m_MenuPage >= PAGE_INTERNET && m_MenuPage <= PAGE_FAVORITE_COMMUNITY_5) ||
+		(PreviewClientState == IClient::STATE_ONLINE && m_GamePage == PAGE_NETWORK);
+	const bool SavedMapsPage =
+		(PreviewClientState == IClient::STATE_OFFLINE && !m_ShowStart && m_MenuPage == PAGE_SAVED_MAPS) ||
+		(PreviewClientState == IClient::STATE_ONLINE && m_GamePage == PAGE_SAVED_MAPS);
+	const bool CallVotePage = PreviewClientState == IClient::STATE_ONLINE && m_GamePage == PAGE_CALLVOTE;
+	const bool KeepMapPreview = (ServerBrowserPage && g_Config.m_BcServerMapPreview != 0) || SavedMapsPage || CallVotePage;
+	if(!KeepMapPreview)
 		m_ServerMapPreview.Clear();
 	// bestclient
 
@@ -1327,6 +1342,10 @@ void CMenus::Render()
 			{
 				RenderSavedMaps(MainView);
 			}
+			else if(m_MenuPage == PAGE_NOTES)
+			{
+				RenderNotes(MainView);
+			}
 			// bestclient
 			else
 			{
@@ -1394,6 +1413,10 @@ void CMenus::Render()
 			else if(m_GamePage == PAGE_SAVED_MAPS)
 			{
 				RenderSavedMaps(MainView);
+			}
+			else if(m_GamePage == PAGE_NOTES)
+			{
+				RenderNotes(MainView);
 			}
 			// bestclient
 			else

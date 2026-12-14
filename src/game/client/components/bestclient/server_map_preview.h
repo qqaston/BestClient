@@ -26,6 +26,15 @@ class CServerMapPreview : public CComponentInterfaces
 public:
 	static constexpr float HEIGHT = 100.0f * 4.0f / 3.0f;
 
+	struct SMapCatalogInfo
+	{
+		std::string m_Name;
+		std::string m_Type;
+		int m_Stars = 0;
+		int m_Points = -1;
+		std::string m_Mapper;
+	};
+
 	CServerMapPreview();
 	~CServerMapPreview() override;
 
@@ -33,6 +42,9 @@ public:
 	void Shutdown();
 	void Clear();
 	void Tick();
+	void TickCatalog();
+	bool LookupCatalog(const char *pName, SMapCatalogInfo &Out) const;
+	static ColorRGBA GetCategoryColor(const char *pCategory);
 	float RowHeight() const;
 	void Collapse();
 	void CancelScheduledOpen();
@@ -45,7 +57,8 @@ public:
 	bool HasMap(const CServerInfo *pInfo) const;
 	void MarkUnavailable(const CServerInfo *pInfo);
 	void SetServer(const CServerInfo *pInfo);
-	void Render(CUIRect Rect, ColorRGBA FrameColor);
+	void SetMapByName(const char *pMapName);
+	void Render(CUIRect Rect, ColorRGBA FrameColor, bool AllowResize = true, bool ShowDifficulty = true);
 	bool ResolveVoteThumbnail(const char *pName, const char *pMapper, int Stars, std::string &Url);
 
 private:
@@ -77,6 +90,10 @@ private:
 	bool m_LoadArmed = false;
 	bool m_MapInfoStarted = false;
 	bool m_MapInfoSaveToDisk = false;
+	bool m_DownloadIsPreviewFile = false;
+	char m_aPendingDownloadKey[MAX_MAP_LENGTH + SHA256_MAXSTRSIZE]{};
+	char m_aPendingDownloadMap[MAX_MAP_LENGTH]{};
+	float m_PendingDownloadAt = -1.0f;
 	char m_aKey[MAX_MAP_LENGTH + SHA256_MAXSTRSIZE]{};
 	char m_aMapName[MAX_MAP_LENGTH]{};
 	char m_aMapPath[IO_MAX_PATH_LENGTH]{};
@@ -103,6 +120,8 @@ private:
 	bool DifficultyText(char *pText, int TextSize, ColorRGBA *pColor) const;
 	bool FindLocalMap(const CServerInfo *pInfo);
 	bool StartDownload(const CServerInfo *pInfo);
+	bool FindLocalMapByName(const char *pMapName);
+	bool StartDownloadByName(const char *pMapName);
 	bool LoadMap();
 	bool BuildUrl(char *pUrl, int UrlSize, const CServerInfo *pInfo) const;
 	const char *StatusText() const;

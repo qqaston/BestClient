@@ -203,6 +203,7 @@ void CGameClient::OnConsoleInit()
 					      &m_TwitchChat, // bestclient
 					      &m_EgoFinishedMaps, // bestclient
 					      &m_SavedMaps, // bestclient
+					      &m_Notes, // fclient
 					      &m_LegitFinishedMaps, // bestclient
 					      &m_ShowPoints, // bestclient
 					      &m_ClientIndicator, // bestclient

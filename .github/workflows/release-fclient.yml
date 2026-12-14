@@ -18,7 +18,27 @@ env:
   CARGO_HTTP_MULTIPLEXING: false
 
 jobs:
+  resolve-tag:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.tag.outputs.TAG }}
+      version: ${{ steps.tag.outputs.VERSION }}
+    steps:
+      - name: Determine release tag and version
+        id: tag
+        run: |
+          if [ -n "${{ github.event.inputs.release_tag }}" ]; then
+            TAG="${{ github.event.inputs.release_tag }}"
+          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            TAG="v3.1.1-fclient.$(date +%Y%m%d%H%M)"
+          fi
+          echo "TAG=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "VERSION=${TAG#v}" >> "$GITHUB_OUTPUT"
+
   build-linux:
+    needs: [resolve-tag]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -40,7 +60,8 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DPREFER_BUNDLED_LIBS=OFF -DAUTOUPDATE=ON -DWEBSOCKETS=OFF \
-            -DDISCORD=OFF -DSERVER=OFF -DTOOLS=OFF -DDOWNLOAD_GTEST=OFF -DVULKAN=ON
+            -DDISCORD=OFF -DSERVER=OFF -DTOOLS=OFF -DDOWNLOAD_GTEST=OFF -DVULKAN=ON \
+            -DFCLIENT_VERSION="${{ needs.resolve-tag.outputs.version }}"
 
       - name: Build and package Linux release
         run: |
@@ -55,6 +76,7 @@ jobs:
           path: dist/fclient-linux-x86_64.tar.xz
 
   build-windows:
+    needs: [resolve-tag]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -75,7 +97,8 @@ jobs:
         run: |
           cmake -S . -B build -A x64 \
             -DAUTOUPDATE=ON -DWEBSOCKETS=OFF -DDISCORD=OFF \
-            -DSERVER=OFF -DTOOLS=OFF -DDOWNLOAD_GTEST=OFF -DVULKAN=ON
+            -DSERVER=OFF -DTOOLS=OFF -DDOWNLOAD_GTEST=OFF -DVULKAN=ON \
+            -DFCLIENT_VERSION="${{ needs.resolve-tag.outputs.version }}"
 
       - name: Build Windows binaries
         shell: bash
@@ -94,29 +117,18 @@ jobs:
           path: dist/fclient-windows-x86_64.zip
 
   publish-release:
-    needs: [build-linux, build-windows]
+    needs: [resolve-tag, build-linux, build-windows]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
 
-      - name: Determine release tag
-        id: tag
-        run: |
-          if [ -n "${{ github.event.inputs.release_tag }}" ]; then
-            echo "TAG=${{ github.event.inputs.release_tag }}" >> $GITHUB_OUTPUT
-          elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            echo "TAG=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
-          else
-            echo "TAG=v3.1.1-fclient-$(date +%Y%m%d%H%M)" >> $GITHUB_OUTPUT
-          fi
-
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.tag.outputs.TAG }}
-          name: fClient ${{ steps.tag.outputs.TAG }}
+          tag_name: ${{ needs.resolve-tag.outputs.tag }}
+          name: fClient ${{ needs.resolve-tag.outputs.tag }}
           body: |
             Build automático de **fClient** (basado en BestClient / DDNet) para Linux y Windows.
           files: |

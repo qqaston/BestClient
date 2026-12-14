@@ -38,6 +38,7 @@
 #include "components/bestclient/demo_tee_editor.h" // bestclient
 #include "components/bestclient/edgehelper.h" // bestclient
 #include "components/bestclient/ego_finished_maps.h" // bestclient
+#include "components/bestclient/notes.h" // fclient
 #include "components/bestclient/saved_maps.h" // bestclient
 #include "components/bestclient/legit_finished_maps.h" // bestclient
 #include "components/bestclient/ego_tiles_prediction.h" // bestclient
@@ -269,6 +270,7 @@ public:
 	CTwitchChat m_TwitchChat; // bestclient
 	CEgoFinishedMaps m_EgoFinishedMaps; // bestclient
 	CSavedMaps m_SavedMaps; // bestclient
+	CNotes m_Notes; // fclient
 	CLegitFinishedMaps m_LegitFinishedMaps; // bestclient
 	CEdgeHelper m_EdgeHelper; // bestclient
 	CFinishPrediction m_FinishPrediction; // bestclient

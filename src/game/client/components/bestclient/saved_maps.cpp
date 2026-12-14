@@ -1,6 +1,7 @@
 /* Copyright © 2026 BestProject Team */
 #include "saved_maps.h"
 
+#include <base/io.h>
 #include <base/str.h>
 #include <base/system.h>
 #include <base/time.h>
@@ -10,7 +11,6 @@
 #include <engine/http.h>
 #include <engine/serverbrowser.h>
 #include <engine/shared/json.h>
-#include <engine/shared/jsonwriter.h>
 #include <engine/storage.h>
 
 #include <game/client/components/chat.h>
@@ -21,7 +21,25 @@
 
 namespace
 {
-constexpr const char *SAVED_MAPS_FILENAME = "saved_maps.json";
+constexpr const char *SAVED_MAPS_CFG_FILENAME = "saved_maps.cfg";
+constexpr const char *LEGACY_SAVED_MAPS_JSON_FILENAME = "saved_maps.json";
+
+std::string NormalizeMapKey(const char *pMapName)
+{
+	if(!pMapName || !pMapName[0])
+		return {};
+	char aLower[MAX_MAP_LENGTH];
+	str_utf8_tolower(pMapName, aLower, sizeof(aLower));
+	return std::string(aLower);
+}
+
+void AppendEscapedQuoted(char *pBuf, size_t BufSize, const char *pStr)
+{
+	str_append(pBuf, "\"", BufSize);
+	char *pDst = pBuf + str_length(pBuf);
+	str_escape(&pDst, pStr, pBuf + BufSize - 2);
+	str_append(pBuf, "\"", BufSize);
+}
 
 std::string TrimString(const char *pStr)
 {
@@ -130,7 +148,7 @@ bool ParsePlayerFinishesJson(const json_value *pRoot, std::unordered_map<std::st
 			Status.m_Finished = true;
 			Status.m_BestTime = JsonToDouble(json_object_get(pMapObj, "time"));
 			Status.m_Rank = JsonToInt(json_object_get(pMapObj, "rank"));
-			OutFinishes[pMapName] = Status;
+			OutFinishes[NormalizeMapKey(pMapName)] = Status;
 		}
 	}
 
@@ -146,6 +164,13 @@ void CSavedMaps::OnInit()
 void CSavedMaps::OnConsoleInit()
 {
 	Console()->Register("bc_quick_save_map", "", CFGFLAG_CLIENT, ConQuickSaveMap, this, "Quick-save or unsave the current map");
+	Console()->Register("add_saved_tag", "s[tag]", CFGFLAG_CLIENT, ConAddSavedTag, this, "Add a saved maps tag");
+	Console()->Register("remove_saved_tag", "s[tag]", CFGFLAG_CLIENT, ConRemoveSavedTag, this, "Remove a saved maps tag");
+	Console()->Register("rename_saved_tag", "s[old_tag] s[new_tag]", CFGFLAG_CLIENT, ConRenameSavedTag, this, "Rename a saved maps tag");
+	Console()->Register("add_saved_map", "s[map] ?i[added_at]", CFGFLAG_CLIENT, ConAddSavedMap, this, "Add a map to Saved Maps");
+	Console()->Register("remove_saved_map", "s[map]", CFGFLAG_CLIENT, ConRemoveSavedMap, this, "Remove a map from Saved Maps");
+	Console()->Register("tag_saved_map", "s[map] s[tag]", CFGFLAG_CLIENT, ConTagSavedMap, this, "Assign a tag to a saved map");
+	Console()->Register("untag_saved_map", "s[map] s[tag]", CFGFLAG_CLIENT, ConUntagSavedMap, this, "Remove a tag from a saved map");
 }
 
 void CSavedMaps::OnReset()
@@ -184,13 +209,57 @@ void CSavedMaps::ConQuickSaveMap(IConsole::IResult *pResult, void *pUserData)
 	pSelf->GameClient()->m_Chat.AddLine(-2, 0, aBuf);
 }
 
-bool CSavedMaps::IsSaved(const char *pMapName) const
+void CSavedMaps::ConAddSavedTag(IConsole::IResult *pResult, void *pUserData)
+{
+	static_cast<CSavedMaps *>(pUserData)->AddGlobalTag(pResult->GetString(0));
+}
+
+void CSavedMaps::ConRemoveSavedTag(IConsole::IResult *pResult, void *pUserData)
+{
+	static_cast<CSavedMaps *>(pUserData)->DeleteGlobalTag(pResult->GetString(0));
+}
+
+void CSavedMaps::ConRenameSavedTag(IConsole::IResult *pResult, void *pUserData)
+{
+	static_cast<CSavedMaps *>(pUserData)->RenameGlobalTag(pResult->GetString(0), pResult->GetString(1));
+}
+
+void CSavedMaps::ConAddSavedMap(IConsole::IResult *pResult, void *pUserData)
+{
+	const int64_t AddedAt = pResult->NumArguments() > 1 ? static_cast<int64_t>(pResult->GetInteger(1)) : 0;
+	static_cast<CSavedMaps *>(pUserData)->AddMap(pResult->GetString(0), AddedAt);
+}
+
+void CSavedMaps::ConRemoveSavedMap(IConsole::IResult *pResult, void *pUserData)
+{
+	static_cast<CSavedMaps *>(pUserData)->RemoveMap(pResult->GetString(0));
+}
+
+void CSavedMaps::ConTagSavedMap(IConsole::IResult *pResult, void *pUserData)
+{
+	static_cast<CSavedMaps *>(pUserData)->SetMapTag(pResult->GetString(0), pResult->GetString(1), true);
+}
+
+void CSavedMaps::ConUntagSavedMap(IConsole::IResult *pResult, void *pUserData)
+{
+	static_cast<CSavedMaps *>(pUserData)->SetMapTag(pResult->GetString(0), pResult->GetString(1), false);
+}
+
+const CSavedMaps::SSavedMapEntry *CSavedMaps::GetEntry(const char *pMapName) const
 {
 	if(!pMapName || !pMapName[0])
-		return false;
-	return std::any_of(m_vEntries.begin(), m_vEntries.end(), [&](const SSavedMapEntry &Entry) {
-		return EqualsNoCase(Entry.m_Name, pMapName);
-	});
+		return nullptr;
+	for(const auto &Entry : m_vEntries)
+	{
+		if(EqualsNoCase(Entry.m_Name, pMapName))
+			return &Entry;
+	}
+	return nullptr;
+}
+
+bool CSavedMaps::IsSaved(const char *pMapName) const
+{
+	return GetEntry(pMapName) != nullptr;
 }
 
 bool CSavedMaps::ToggleSaveMap(const char *pMapName)
@@ -204,7 +273,7 @@ bool CSavedMaps::ToggleSaveMap(const char *pMapName)
 	return true;
 }
 
-bool CSavedMaps::AddMap(const char *pMapName)
+bool CSavedMaps::AddMap(const char *pMapName, int64_t AddedAt)
 {
 	const std::string Trimmed = TrimString(pMapName);
 	if(Trimmed.empty() || IsSaved(Trimmed.c_str()))
@@ -212,10 +281,13 @@ bool CSavedMaps::AddMap(const char *pMapName)
 
 	SSavedMapEntry Entry;
 	Entry.m_Name = Trimmed;
-	Entry.m_AddedAt = static_cast<int64_t>(std::time(nullptr));
+	Entry.m_AddedAt = AddedAt > 0 ? AddedAt : static_cast<int64_t>(std::time(nullptr));
 	m_vEntries.push_back(std::move(Entry));
-	Save();
-	RequestMapDetails(Trimmed.c_str());
+	if(!m_LoadingConfig)
+	{
+		Save();
+		RequestMapDetails(Trimmed.c_str());
+	}
 	return true;
 }
 
@@ -229,21 +301,59 @@ bool CSavedMaps::RemoveMap(const char *pMapName)
 	if(It == m_vEntries.end())
 		return false;
 	m_vEntries.erase(It, m_vEntries.end());
-	Save();
+	if(!m_LoadingConfig)
+		Save();
 	return true;
 }
 
 bool CSavedMaps::HasTag(const char *pMapName, const char *pTag) const
 {
-	if(!pMapName || !pTag)
+	if(!pTag || !pTag[0])
 		return false;
-	for(const auto &Entry : m_vEntries)
+	const SSavedMapEntry *pEntry = GetEntry(pMapName);
+	if(!pEntry)
+		return false;
+	return std::any_of(pEntry->m_vTags.begin(), pEntry->m_vTags.end(), [&](const std::string &T) {
+		return EqualsNoCase(T, pTag);
+	});
+}
+
+bool CSavedMaps::SetMapTag(const char *pMapName, const char *pTag, bool Enabled)
+{
+	const std::string CleanMap = TrimString(pMapName);
+	const std::string CleanTag = TrimString(pTag);
+	if(CleanMap.empty() || CleanTag.empty())
+		return false;
+
+	if(Enabled && !IsSaved(CleanMap.c_str()))
+		AddMap(CleanMap.c_str());
+
+	for(auto &Entry : m_vEntries)
 	{
-		if(EqualsNoCase(Entry.m_Name, pMapName))
+		if(!EqualsNoCase(Entry.m_Name, CleanMap.c_str()))
+			continue;
+
+		const auto It = std::find_if(Entry.m_vTags.begin(), Entry.m_vTags.end(), [&](const std::string &T) {
+			return EqualsNoCase(T, CleanTag.c_str());
+		});
+		if(Enabled)
 		{
-			return std::any_of(Entry.m_vTags.begin(), Entry.m_vTags.end(), [&](const std::string &T) {
-				return EqualsNoCase(T, pTag);
-			});
+			AddGlobalTag(CleanTag.c_str());
+			if(It != Entry.m_vTags.end())
+				return false;
+			Entry.m_vTags.push_back(CleanTag);
+			if(!m_LoadingConfig)
+				Save();
+			return true;
+		}
+		else
+		{
+			if(It == Entry.m_vTags.end())
+				return false;
+			Entry.m_vTags.erase(It);
+			if(!m_LoadingConfig)
+				Save();
+			return true;
 		}
 	}
 	return false;
@@ -251,33 +361,9 @@ bool CSavedMaps::HasTag(const char *pMapName, const char *pTag) const
 
 bool CSavedMaps::ToggleMapTag(const char *pMapName, const char *pTag)
 {
-	const std::string CleanTag = TrimString(pTag);
-	if(!pMapName || !pMapName[0] || CleanTag.empty())
-		return false;
-
-	for(auto &Entry : m_vEntries)
-	{
-		if(!EqualsNoCase(Entry.m_Name, pMapName))
-			continue;
-
-		const auto It = std::find_if(Entry.m_vTags.begin(), Entry.m_vTags.end(), [&](const std::string &T) {
-			return EqualsNoCase(T, CleanTag.c_str());
-		});
-		if(It != Entry.m_vTags.end())
-		{
-			Entry.m_vTags.erase(It);
-			Save();
-			return false;
-		}
-		else
-		{
-			AddGlobalTag(CleanTag.c_str());
-			Entry.m_vTags.push_back(CleanTag);
-			Save();
-			return true;
-		}
-	}
-	return false;
+	const bool CurrentlyTagged = HasTag(pMapName, pTag);
+	SetMapTag(pMapName, pTag, !CurrentlyTagged);
+	return !CurrentlyTagged;
 }
 
 bool CSavedMaps::AddGlobalTag(const char *pTag)
@@ -291,7 +377,8 @@ bool CSavedMaps::AddGlobalTag(const char *pTag)
 	if(Exists)
 		return false;
 	m_vTags.push_back(CleanTag);
-	Save();
+	if(!m_LoadingConfig)
+		Save();
 	return true;
 }
 
@@ -329,7 +416,8 @@ bool CSavedMaps::RenameGlobalTag(const char *pOldTag, const char *pNewTag)
 				Tag = CleanNew;
 		}
 	}
-	Save();
+	if(!m_LoadingConfig)
+		Save();
 	return true;
 }
 
@@ -352,15 +440,16 @@ bool CSavedMaps::DeleteGlobalTag(const char *pTag)
 			}),
 			Entry.m_vTags.end());
 	}
-	Save();
+	if(!m_LoadingConfig)
+		Save();
 	return true;
 }
 
 void CSavedMaps::RequestMapDetails(const char *pMapName, bool Force)
 {
-	if(!pMapName || !pMapName[0])
+	const std::string Key = NormalizeMapKey(pMapName);
+	if(Key.empty())
 		return;
-	const std::string Key(pMapName);
 	auto &Details = m_MapDetails[Key];
 	if(!Force && (Details.m_Loaded || Details.m_Loading))
 		return;
@@ -390,17 +479,19 @@ void CSavedMaps::RequestMapDetails(const char *pMapName, bool Force)
 
 const CSavedMaps::SMapDetails *CSavedMaps::GetMapDetails(const char *pMapName) const
 {
-	if(!pMapName || !pMapName[0])
+	const std::string Key = NormalizeMapKey(pMapName);
+	if(Key.empty())
 		return nullptr;
-	auto It = m_MapDetails.find(pMapName);
+	auto It = m_MapDetails.find(Key);
 	return It != m_MapDetails.end() ? &It->second : nullptr;
 }
 
 const CSavedMaps::SPlayerMapStatus *CSavedMaps::GetPlayerMapStatus(const char *pMapName) const
 {
-	if(!pMapName || !pMapName[0])
+	const std::string Key = NormalizeMapKey(pMapName);
+	if(Key.empty())
 		return nullptr;
-	auto It = m_PlayerFinishes.find(pMapName);
+	auto It = m_PlayerFinishes.find(Key);
 	return It != m_PlayerFinishes.end() ? &It->second : nullptr;
 }
 
@@ -512,19 +603,12 @@ void CSavedMaps::OnUpdate()
 	}
 }
 
-void CSavedMaps::Load()
+bool CSavedMaps::LoadLegacyJson()
 {
-	m_vEntries.clear();
-	m_vTags.clear();
-
 	void *pBuf = nullptr;
 	unsigned Length = 0;
-	if(!Storage()->ReadFile(SAVED_MAPS_FILENAME, IStorage::TYPE_ALL, &pBuf, &Length))
-	{
-		// Default starter tags
-		m_vTags = {"Favoritos", "Practicar", "Pendientes"};
-		return;
-	}
+	if(!Storage()->ReadFile(LEGACY_SAVED_MAPS_JSON_FILENAME, IStorage::TYPE_ALL, &pBuf, &Length))
+		return false;
 
 	json_settings Settings{};
 	char aError[256];
@@ -535,8 +619,7 @@ void CSavedMaps::Load()
 	{
 		if(pRoot)
 			json_value_free(pRoot);
-		m_vTags = {"Favoritos", "Practicar", "Pendientes"};
-		return;
+		return false;
 	}
 
 	const json_value *pTags = json_object_get(pRoot, "tags");
@@ -583,40 +666,83 @@ void CSavedMaps::Load()
 	}
 
 	json_value_free(pRoot);
+	return true;
+}
+
+void CSavedMaps::Load()
+{
+	m_vEntries.clear();
+	m_vTags.clear();
+
+	if(Storage()->FileExists(SAVED_MAPS_CFG_FILENAME, IStorage::TYPE_ALL))
+	{
+		m_LoadingConfig = true;
+		Console()->ExecuteFile(SAVED_MAPS_CFG_FILENAME, IConsole::CLIENT_ID_UNSPECIFIED, false, IStorage::TYPE_ALL);
+		m_LoadingConfig = false;
+		if(m_vTags.empty() && m_vEntries.empty())
+			m_vTags = {"Favoritos", "Practicar", "Pendientes"};
+		return;
+	}
+
+	if(LoadLegacyJson())
+	{
+		Save();
+		return;
+	}
+
+	// Default starter tags
+	m_vTags = {"Favoritos", "Practicar", "Pendientes"};
+	Save();
 }
 
 void CSavedMaps::Save() const
 {
-	IOHANDLE File = Storage()->OpenFile(SAVED_MAPS_FILENAME, IOFLAG_WRITE, IStorage::TYPE_SAVE);
+	if(m_LoadingConfig)
+		return;
+
+	IOHANDLE File = Storage()->OpenFile(SAVED_MAPS_CFG_FILENAME, IOFLAG_WRITE, IStorage::TYPE_SAVE);
 	if(!File)
 		return;
 
-	CJsonFileWriter Writer(File);
-	Writer.BeginObject();
+	const auto WriteLine = [&](const char *pLine) {
+		io_write(File, pLine, str_length(pLine));
+		io_write_newline(File);
+	};
 
-	Writer.WriteAttribute("tags");
-	Writer.BeginArray();
+	WriteLine("# fClient Saved Maps");
 	for(const auto &Tag : m_vTags)
-		Writer.WriteStrValue(Tag.c_str());
-	Writer.EndArray();
+	{
+		char aLine[256];
+		str_copy(aLine, "add_saved_tag ");
+		AppendEscapedQuoted(aLine, sizeof(aLine), Tag.c_str());
+		WriteLine(aLine);
+	}
 
-	Writer.WriteAttribute("maps");
-	Writer.BeginArray();
+	if(!m_vEntries.empty())
+		io_write_newline(File);
+
 	for(const auto &Entry : m_vEntries)
 	{
-		Writer.BeginObject();
-		Writer.WriteAttribute("name");
-		Writer.WriteStrValue(Entry.m_Name.c_str());
-		Writer.WriteAttribute("added_at");
-		Writer.WriteIntValue(static_cast<int>(Entry.m_AddedAt));
-		Writer.WriteAttribute("tags");
-		Writer.BeginArray();
-		for(const auto &Tag : Entry.m_vTags)
-			Writer.WriteStrValue(Tag.c_str());
-		Writer.EndArray();
-		Writer.EndObject();
-	}
-	Writer.EndArray();
+		char aLine[512];
+		str_copy(aLine, "add_saved_map ");
+		AppendEscapedQuoted(aLine, sizeof(aLine), Entry.m_Name.c_str());
+		if(Entry.m_AddedAt > 0)
+		{
+			char aTs[32];
+			str_format(aTs, sizeof(aTs), " %d", static_cast<int>(Entry.m_AddedAt));
+			str_append(aLine, aTs);
+		}
+		WriteLine(aLine);
 
-	Writer.EndObject();
+		for(const auto &Tag : Entry.m_vTags)
+		{
+			str_copy(aLine, "tag_saved_map ");
+			AppendEscapedQuoted(aLine, sizeof(aLine), Entry.m_Name.c_str());
+			str_append(aLine, " ");
+			AppendEscapedQuoted(aLine, sizeof(aLine), Tag.c_str());
+			WriteLine(aLine);
+		}
+	}
+
+	io_close(File);
 }

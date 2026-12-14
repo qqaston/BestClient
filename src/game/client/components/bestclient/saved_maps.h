@@ -56,13 +56,15 @@ public:
 
 	bool IsSaved(const char *pMapName) const;
 	bool ToggleSaveMap(const char *pMapName);
-	bool AddMap(const char *pMapName);
+	bool AddMap(const char *pMapName, int64_t AddedAt = 0);
 	bool RemoveMap(const char *pMapName);
 
 	const std::vector<SSavedMapEntry> &Entries() const { return m_vEntries; }
 	const std::vector<std::string> &Tags() const { return m_vTags; }
+	const SSavedMapEntry *GetEntry(const char *pMapName) const;
 
 	bool HasTag(const char *pMapName, const char *pTag) const;
+	bool SetMapTag(const char *pMapName, const char *pTag, bool Enabled);
 	bool ToggleMapTag(const char *pMapName, const char *pTag);
 	bool AddGlobalTag(const char *pTag);
 	bool RenameGlobalTag(const char *pOldTag, const char *pNewTag);
@@ -92,8 +94,10 @@ private:
 	char m_aLoadedPlayerName[PLAYER_NAME_LENGTH] = "";
 	int64_t m_NextPlayerRetry = 0;
 	bool m_PlayerFinishesLoaded = false;
+	bool m_LoadingConfig = false;
 
 	void Load();
+	bool LoadLegacyJson();
 	void Save() const;
 	void ProcessMapTasks();
 	void ProcessPlayerTask();
@@ -101,6 +105,13 @@ private:
 	void ResetPlayerTask();
 
 	static void ConQuickSaveMap(IConsole::IResult *pResult, void *pUserData);
+	static void ConAddSavedTag(IConsole::IResult *pResult, void *pUserData);
+	static void ConRemoveSavedTag(IConsole::IResult *pResult, void *pUserData);
+	static void ConRenameSavedTag(IConsole::IResult *pResult, void *pUserData);
+	static void ConAddSavedMap(IConsole::IResult *pResult, void *pUserData);
+	static void ConRemoveSavedMap(IConsole::IResult *pResult, void *pUserData);
+	static void ConTagSavedMap(IConsole::IResult *pResult, void *pUserData);
+	static void ConUntagSavedMap(IConsole::IResult *pResult, void *pUserData);
 };
 
 #endif

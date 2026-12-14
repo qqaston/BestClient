@@ -29,6 +29,7 @@
 #include <generated/protocol.h>
 
 #include <game/client/animstate.h>
+#include <game/client/components/bestclient/saved_maps.h>
 #include <game/client/components/countryflags.h>
 #include <game/client/components/touch_controls.h>
 #include <game/client/gameclient.h>
@@ -39,6 +40,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <string>
+#include <vector>
 
 using namespace std::chrono_literals;
 
@@ -217,6 +220,9 @@ void CMenus::RenderGame(CUIRect MainView)
 		}
 	}
 
+	const char *pCurMap = Client()->ServerInfo().m_aMap;
+	const bool HasCurrentMap = pCurMap && pCurMap[0] != '\0';
+
 	if(GameClient()->m_ReceivedDDNetPlayer && GameClient()->m_Snap.m_pLocalInfo && (ShowDDRaceButtons || !GameClient()->IsTeamPlay()))
 	{
 		if(GameClient()->m_Snap.m_pLocalInfo->m_Team == TEAM_SPECTATORS || Paused || Spec)
@@ -238,13 +244,15 @@ void CMenus::RenderGame(CUIRect MainView)
 			constexpr float CompactPracticeButtonWidth = 52.0f;
 			constexpr float PracticeButtonMinWidth = 32.0f;
 			constexpr float ButtonSpacing = 5.0f;
+			const float QuickSaveReserve = HasCurrentMap ? 37.0f : 0.0f;
+			const float AvailForPractice = std::max(0.0f, ButtonBar.w - QuickSaveReserve);
 
-			const bool CompactPractice = ButtonBar.w < NormalPracticeButtonWidth + ButtonSpacing;
+			const bool CompactPractice = AvailForPractice < NormalPracticeButtonWidth + ButtonSpacing;
 			float PracticeButtonWidth = CompactPractice ? CompactPracticeButtonWidth : NormalPracticeButtonWidth;
-			if(ButtonBar.w < PracticeButtonMinWidth)
-				PracticeButtonWidth = ButtonBar.w;
+			if(AvailForPractice < PracticeButtonMinWidth)
+				PracticeButtonWidth = AvailForPractice;
 			else
-				PracticeButtonWidth = std::clamp(PracticeButtonWidth, PracticeButtonMinWidth, ButtonBar.w);
+				PracticeButtonWidth = std::clamp(PracticeButtonWidth, PracticeButtonMinWidth, AvailForPractice);
 
 			if(PracticeButtonWidth > 0.0f)
 			{
@@ -278,6 +286,24 @@ void CMenus::RenderGame(CUIRect MainView)
 		}
 		GameClient()->m_Camera.UpdateAutoSpecCameraTooltip();
 		Ui()->DoToolTip(&s_AutoCameraButton, &Button, GameClient()->m_Camera.AutoSpecCameraTooltip());
+	}
+
+	if(HasCurrentMap && ButtonBar.w >= 32.0f)
+	{
+		ButtonBar.VSplitLeft(32.0f, &Button, &ButtonBar);
+		if(ButtonBar.w >= 5.0f)
+			ButtonBar.VSplitLeft(5.0f, nullptr, &ButtonBar);
+
+		const bool IsSaved = GameClient()->m_SavedMaps.IsSaved(pCurMap);
+		static CButtonContainer s_QuickSaveMapButton;
+		const ColorRGBA BtnCol = IsSaved ? ColorRGBA(0.85f, 0.65f, 0.12f, 0.8f) : ColorRGBA(1.0f, 1.0f, 1.0f, 0.5f);
+		TextRender()->SetFontPreset(EFontPreset::ICON_FONT);
+		if(DoButton_Menu(&s_QuickSaveMapButton, FontIcon::STAR, 0, &Button, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f, BtnCol))
+		{
+			GameClient()->m_SavedMaps.ToggleSaveMap(pCurMap);
+		}
+		TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
+		Ui()->DoToolTip(&s_QuickSaveMapButton, &Button, IsSaved ? "Mapa guardado (clic para quitar)" : "Guardar mapa actual");
 	}
 
 	if(g_Config.m_ClTouchControls)
@@ -880,47 +906,393 @@ void CMenus::RenderServerInfoMotd(CUIRect Motd)
 
 bool CMenus::RenderServerControlServer(CUIRect MainView, bool UpdateScroll)
 {
-	CUIRect List = MainView;
-	int NumVoteOptions = 0;
-	int aIndices[MAX_VOTE_OPTIONS];
-	int Selected = -1;
-	int TotalShown = 0;
+	CSavedMaps &SavedMaps = GameClient()->m_SavedMaps;
+	m_ServerMapPreview.TickCatalog();
 
-	int i = 0;
-	for(const CVoteOptionClient *pOption = GameClient()->m_Voting.FirstOption(); pOption; pOption = pOption->m_pNext, i++)
+	struct SVoteRow
 	{
-		if(!m_FilterInput.IsEmpty() && !str_utf8_find_nocase(pOption->m_aDescription, m_FilterInput.GetString()))
+		int m_OptionIndex = -1;
+		const CVoteOptionClient *m_pOption = nullptr;
+		std::string m_MapName;
+		bool m_IsMap = false;
+		bool m_IsSaved = false;
+		bool m_IsSeparator = false;
+	};
+
+	static bool s_OnlySavedFilter = false;
+	static std::string s_LastApiRequestedMap;
+	static std::string s_PendingApiMap;
+	static float s_PendingApiAt = -1.0f;
+
+	CUIRect ListPanel, DetailsPanel;
+	MainView.VSplitLeft(MainView.w * 0.52f, &ListPanel, &DetailsPanel);
+	DetailsPanel.VSplitLeft(8.0f, nullptr, &DetailsPanel);
+
+	// Top filter bar in left panel
+	CUIRect FilterBar, AllBtnRect, SavedOnlyBtnRect, CountRect;
+	ListPanel.HSplitTop(20.0f, &FilterBar, &ListPanel);
+	ListPanel.HSplitTop(5.0f, nullptr, &ListPanel);
+
+	FilterBar.VSplitLeft(64.0f, &AllBtnRect, &FilterBar);
+	FilterBar.VSplitLeft(4.0f, nullptr, &FilterBar);
+	FilterBar.VSplitLeft(108.0f, &SavedOnlyBtnRect, &CountRect);
+
+	static CButtonContainer s_FilterAllBtn;
+	const ColorRGBA AllCol = !s_OnlySavedFilter ? ColorRGBA(0.25f, 0.5f, 0.85f, 0.8f) : ColorRGBA(1.0f, 1.0f, 1.0f, 0.2f);
+	if(DoButton_Menu(&s_FilterAllBtn, "Todos", 0, &AllBtnRect, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f, 0.0f, AllCol))
+		s_OnlySavedFilter = false;
+
+	static CButtonContainer s_FilterSavedBtn;
+	const ColorRGBA SavedCol = s_OnlySavedFilter ? ColorRGBA(0.75f, 0.58f, 0.12f, 0.85f) : ColorRGBA(1.0f, 1.0f, 1.0f, 0.2f);
+	if(DoButton_Menu(&s_FilterSavedBtn, "\u2605 Guardados", 0, &SavedOnlyBtnRect, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f, 0.0f, SavedCol))
+		s_OnlySavedFilter = !s_OnlySavedFilter;
+
+	// Build filtered options list
+	std::vector<SVoteRow> vRows;
+	int Selected = -1;
+	const char *pFilter = m_FilterInput.GetString();
+
+	int OptIdx = 0;
+	for(const CVoteOptionClient *pOption = GameClient()->m_Voting.FirstOption(); pOption; pOption = pOption->m_pNext, ++OptIdx)
+	{
+		SVoteRow Row;
+		Row.m_OptionIndex = OptIdx;
+		Row.m_pOption = pOption;
+
+		const char *pDesc = pOption->m_aDescription;
+		Row.m_IsSeparator = str_find(pDesc, "---") != nullptr || str_find(pDesc, "===") != nullptr || str_find(pDesc, "───") != nullptr || str_find(pDesc, "═══") != nullptr;
+		if(!Row.m_IsSeparator)
+		{
+			Row.m_IsMap = ExtractVoteMapName(pDesc, Row.m_MapName);
+			if(Row.m_IsMap)
+				Row.m_IsSaved = SavedMaps.IsSaved(Row.m_MapName.c_str());
+		}
+
+		if(s_OnlySavedFilter && !(Row.m_IsMap && Row.m_IsSaved))
 			continue;
-		if(i == m_CallvoteSelectedOption)
-			Selected = TotalShown;
-		TotalShown++;
+
+		if(!m_FilterInput.IsEmpty())
+		{
+			bool Matches = str_utf8_find_nocase(pDesc, pFilter) != nullptr;
+			if(!Matches && Row.m_IsMap)
+			{
+				Matches = str_utf8_find_nocase(Row.m_MapName.c_str(), pFilter) != nullptr;
+				if(!Matches)
+				{
+					if(const auto *pEntry = SavedMaps.GetEntry(Row.m_MapName.c_str()))
+					{
+						for(const auto &Tag : pEntry->m_vTags)
+						{
+							if(str_utf8_find_nocase(Tag.c_str(), pFilter) != nullptr)
+							{
+								Matches = true;
+								break;
+							}
+						}
+					}
+				}
+			}
+			if(!Matches)
+				continue;
+		}
+
+		if(OptIdx == m_CallvoteSelectedOption)
+			Selected = static_cast<int>(vRows.size());
+		vRows.push_back(std::move(Row));
 	}
 
+	char aCountBuf[32];
+	str_format(aCountBuf, sizeof(aCountBuf), "%d opc.", static_cast<int>(vRows.size()));
+	TextRender()->TextColor(ColorRGBA(0.75f, 0.8f, 0.85f, 0.85f));
+	Ui()->DoLabel(&CountRect, aCountBuf, 10.5f, TEXTALIGN_MR);
+	TextRender()->TextColor(TextRender()->DefaultTextColor());
+
 	static CListBox s_ListBox;
-	s_ListBox.DoStart(19.0f, TotalShown, 1, 3, Selected, &List);
+	s_ListBox.DoStart(24.0f, static_cast<int>(vRows.size()), 1, 3, Selected, &ListPanel);
 
-	i = 0;
-	for(const CVoteOptionClient *pOption = GameClient()->m_Voting.FirstOption(); pOption; pOption = pOption->m_pNext, i++)
+	static std::vector<CButtonContainer> s_vQuickSaveBtns;
+	if(s_vQuickSaveBtns.size() < vRows.size())
+		s_vQuickSaveBtns.resize(vRows.size());
+
+	bool ClickedQuickSave = false;
+	for(size_t r = 0; r < vRows.size(); ++r)
 	{
-		if(!m_FilterInput.IsEmpty() && !str_utf8_find_nocase(pOption->m_aDescription, m_FilterInput.GetString()))
-			continue;
-		aIndices[NumVoteOptions] = i;
-		NumVoteOptions++;
-
-		const CListboxItem Item = s_ListBox.DoNextItem(pOption);
+		const SVoteRow &Row = vRows[r];
+		const CListboxItem Item = s_ListBox.DoNextItem(Row.m_pOption, Selected == static_cast<int>(r));
 		if(!Item.m_Visible)
 			continue;
 
-		CUIRect Label;
-		Item.m_Rect.VMargin(2.0f, &Label);
-		Ui()->DoLabel(&Label, pOption->m_aDescription, 13.0f, TEXTALIGN_ML);
+		CUIRect Rect = Item.m_Rect;
+		Rect.VMargin(4.0f, &Rect);
+
+		if(Row.m_IsSeparator)
+		{
+			Rect.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.08f), IGraphics::CORNER_ALL, 3.0f);
+			TextRender()->TextColor(ColorRGBA(0.7f, 0.78f, 0.88f, 0.9f));
+			SLabelProperties Props;
+			Props.m_EllipsisAtEnd = true;
+			Props.m_MaxWidth = Rect.w;
+			Ui()->DoLabel(&Rect, Row.m_pOption->m_aDescription, 11.5f, TEXTALIGN_MC, Props);
+			TextRender()->TextColor(TextRender()->DefaultTextColor());
+			continue;
+		}
+
+		if(Row.m_IsMap)
+		{
+			// Left status icons (saved star + finished flag)
+			const auto *pPlayerStatus = SavedMaps.GetPlayerMapStatus(Row.m_MapName.c_str());
+			const bool Finished = pPlayerStatus && pPlayerStatus->m_Finished;
+			if(Row.m_IsSaved || Finished)
+			{
+				CUIRect IconArea;
+				Rect.VSplitLeft(Row.m_IsSaved && Finished ? 30.0f : 16.0f, &IconArea, &Rect);
+				Rect.VSplitLeft(3.0f, nullptr, &Rect);
+
+				TextRender()->SetFontPreset(EFontPreset::ICON_FONT);
+				if(Row.m_IsSaved && Finished)
+				{
+					CUIRect StarIconRect, FlagIconRect;
+					IconArea.VSplitMid(&StarIconRect, &FlagIconRect);
+					TextRender()->TextColor(ColorRGBA(1.0f, 0.82f, 0.2f, 1.0f));
+					Ui()->DoLabel(&StarIconRect, FontIcon::STAR, 10.0f, TEXTALIGN_MC);
+					TextRender()->TextColor(ColorRGBA(0.25f, 0.9f, 0.35f, 1.0f));
+					Ui()->DoLabel(&FlagIconRect, FontIcon::FLAG_CHECKERED, 10.0f, TEXTALIGN_MC);
+				}
+				else if(Row.m_IsSaved)
+				{
+					TextRender()->TextColor(ColorRGBA(1.0f, 0.82f, 0.2f, 1.0f));
+					Ui()->DoLabel(&IconArea, FontIcon::STAR, 10.0f, TEXTALIGN_MC);
+				}
+				else
+				{
+					TextRender()->TextColor(ColorRGBA(0.25f, 0.9f, 0.35f, 1.0f));
+					Ui()->DoLabel(&IconArea, FontIcon::FLAG_CHECKERED, 10.0f, TEXTALIGN_MC);
+				}
+				TextRender()->TextColor(TextRender()->DefaultTextColor());
+				TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
+			}
+
+			// Right quick-save toggle button
+			CUIRect SaveBtnRect;
+			Rect.VSplitRight(20.0f, &Rect, &SaveBtnRect);
+			Rect.VSplitRight(4.0f, &Rect, nullptr);
+			SaveBtnRect.HMargin(2.0f, &SaveBtnRect);
+
+			TextRender()->SetFontPreset(EFontPreset::ICON_FONT);
+			const ColorRGBA StarBtnCol = Row.m_IsSaved ? ColorRGBA(0.85f, 0.65f, 0.12f, 0.8f) : ColorRGBA(1.0f, 1.0f, 1.0f, 0.18f);
+			if(DoButton_Menu(&s_vQuickSaveBtns[r], FontIcon::STAR, 0, &SaveBtnRect, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 3.0f, 0.0f, StarBtnCol))
+			{
+				SavedMaps.ToggleSaveMap(Row.m_MapName.c_str());
+				ClickedQuickSave = true;
+			}
+			TextRender()->SetFontPreset(EFontPreset::DEFAULT_FONT);
+			Ui()->DoToolTip(&s_vQuickSaveBtns[r], &SaveBtnRect, Row.m_IsSaved ? "Quitar de mapas guardados" : "Guardar mapa en tu lista");
+
+			// Tag pills (or "Guardado" badge) on the right if saved
+			if(const auto *pEntry = SavedMaps.GetEntry(Row.m_MapName.c_str()))
+			{
+				if(!pEntry->m_vTags.empty())
+				{
+					const size_t MaxPills = std::min<size_t>(2, pEntry->m_vTags.size());
+					if(pEntry->m_vTags.size() > MaxPills)
+					{
+						char aMore[16];
+						str_format(aMore, sizeof(aMore), "+%d", static_cast<int>(pEntry->m_vTags.size() - MaxPills));
+						const float MoreW = TextRender()->TextWidth(8.5f, aMore) + 8.0f;
+						if(Rect.w >= MoreW + 105.0f)
+						{
+							CUIRect MoreRect;
+							Rect.VSplitRight(MoreW, &Rect, &MoreRect);
+							Rect.VSplitRight(3.0f, &Rect, nullptr);
+							MoreRect.HMargin(3.0f, &MoreRect);
+							MoreRect.Draw(ColorRGBA(0.25f, 0.45f, 0.7f, 0.55f), IGraphics::CORNER_ALL, 3.0f);
+							Ui()->DoLabel(&MoreRect, aMore, 8.5f, TEXTALIGN_MC);
+						}
+					}
+
+					for(size_t t = 0; t < MaxPills; ++t)
+					{
+						const char *pTag = pEntry->m_vTags[t].c_str();
+						const float PillW = std::min(72.0f, TextRender()->TextWidth(8.5f, pTag) + 10.0f);
+						if(Rect.w < PillW + 100.0f)
+							break;
+						CUIRect PillRect;
+						Rect.VSplitRight(PillW, &Rect, &PillRect);
+						Rect.VSplitRight(3.0f, &Rect, nullptr);
+						PillRect.HMargin(3.0f, &PillRect);
+						PillRect.Draw(ColorRGBA(0.2f, 0.55f, 0.85f, 0.65f), IGraphics::CORNER_ALL, 3.0f);
+						SLabelProperties TagProps;
+						TagProps.m_EllipsisAtEnd = true;
+						TagProps.m_MaxWidth = PillRect.w - 4.0f;
+						Ui()->DoLabel(&PillRect, pTag, 8.5f, TEXTALIGN_MC, TagProps);
+					}
+				}
+				else
+				{
+					const float BadgeW = TextRender()->TextWidth(8.5f, "Guardado") + 10.0f;
+					if(Rect.w >= BadgeW + 100.0f)
+					{
+						CUIRect BadgeRect;
+						Rect.VSplitRight(BadgeW, &Rect, &BadgeRect);
+						Rect.VSplitRight(3.0f, &Rect, nullptr);
+						BadgeRect.HMargin(3.0f, &BadgeRect);
+						BadgeRect.Draw(ColorRGBA(0.75f, 0.58f, 0.12f, 0.6f), IGraphics::CORNER_ALL, 3.0f);
+						Ui()->DoLabel(&BadgeRect, "Guardado", 8.5f, TEXTALIGN_MC);
+					}
+				}
+			}
+		}
+
+		SLabelProperties Props;
+		Props.m_EllipsisAtEnd = true;
+		Props.m_MaxWidth = Rect.w;
+		Ui()->DoLabel(&Rect, Row.m_pOption->m_aDescription, 12.0f, TEXTALIGN_ML, Props);
 	}
 
-	Selected = s_ListBox.DoEnd();
+	const int NewSelected = s_ListBox.DoEnd();
 	if(UpdateScroll)
 		s_ListBox.ScrollToSelected();
-	m_CallvoteSelectedOption = Selected != -1 ? aIndices[Selected] : -1;
-	return s_ListBox.WasItemActivated();
+	m_CallvoteSelectedOption = (NewSelected >= 0 && NewSelected < static_cast<int>(vRows.size())) ? vRows[NewSelected].m_OptionIndex : -1;
+
+	// Right Panel: Map Preview, Specs & Saved/Tag Controls
+	DetailsPanel.Draw(ColorRGBA(0.0f, 0.0f, 0.0f, 0.25f), IGraphics::CORNER_ALL, 6.0f);
+	DetailsPanel.Margin(10.0f, &DetailsPanel);
+
+	const SVoteRow *pSelectedRow = (NewSelected >= 0 && NewSelected < static_cast<int>(vRows.size())) ? &vRows[NewSelected] : nullptr;
+	if(pSelectedRow == nullptr)
+	{
+		m_ServerMapPreview.Clear();
+		s_PendingApiMap.clear();
+		s_PendingApiAt = -1.0f;
+		Ui()->DoLabel(&DetailsPanel, "Selecciona una opción para ver su vista previa y detalles.", 12.0f, TEXTALIGN_MC);
+		return !ClickedQuickSave && s_ListBox.WasItemActivated();
+	}
+
+	if(!pSelectedRow->m_IsMap)
+	{
+		m_ServerMapPreview.Clear();
+		s_PendingApiMap.clear();
+		s_PendingApiAt = -1.0f;
+
+		CUIRect TitleRect, DescRect;
+		DetailsPanel.HSplitTop(26.0f, &TitleRect, &DetailsPanel);
+		DetailsPanel.HSplitTop(8.0f, nullptr, &DetailsPanel);
+		SLabelProperties Props;
+		Props.m_EllipsisAtEnd = true;
+		Props.m_MaxWidth = TitleRect.w;
+		Ui()->DoLabel(&TitleRect, pSelectedRow->m_pOption->m_aDescription, 14.0f, TEXTALIGN_ML, Props);
+
+		DetailsPanel.HSplitTop(24.0f, &DescRect, nullptr);
+		TextRender()->TextColor(ColorRGBA(0.75f, 0.8f, 0.85f, 0.9f));
+		Ui()->DoLabel(&DescRect, pSelectedRow->m_IsSeparator ? "Separador de categorías del servidor." : "Opción de configuración del servidor (sin vista previa de mapa).", 11.0f, TEXTALIGN_ML);
+		TextRender()->TextColor(TextRender()->DefaultTextColor());
+		return !ClickedQuickSave && s_ListBox.WasItemActivated();
+	}
+
+	const std::string &SelectedMap = pSelectedRow->m_MapName;
+	m_ServerMapPreview.SetMapByName(SelectedMap.c_str());
+
+	// Debounce DDNet API details fetch only for the selected map
+	if(SavedMaps.GetMapDetails(SelectedMap.c_str()) == nullptr)
+	{
+		if(str_comp_nocase(s_PendingApiMap.c_str(), SelectedMap.c_str()) != 0)
+		{
+			s_PendingApiMap = SelectedMap;
+			s_PendingApiAt = Client()->GlobalTime() + 0.15f;
+		}
+		else if(s_PendingApiAt >= 0.0f && Client()->GlobalTime() >= s_PendingApiAt && str_comp_nocase(s_LastApiRequestedMap.c_str(), SelectedMap.c_str()) != 0)
+		{
+			s_LastApiRequestedMap = SelectedMap;
+			s_PendingApiAt = -1.0f;
+			SavedMaps.RequestMapDetails(SelectedMap.c_str());
+		}
+	}
+
+	CUIRect HeaderRect, SaveBtnRect, PreviewRect, SpecRect, TagsRect;
+	DetailsPanel.HSplitTop(22.0f, &HeaderRect, &DetailsPanel);
+	DetailsPanel.HSplitTop(6.0f, nullptr, &DetailsPanel);
+
+	HeaderRect.VSplitRight(112.0f, &HeaderRect, &SaveBtnRect);
+	HeaderRect.VSplitRight(6.0f, &HeaderRect, nullptr);
+
+	SLabelProperties TitleProps;
+	TitleProps.m_EllipsisAtEnd = true;
+	TitleProps.m_MaxWidth = HeaderRect.w;
+	Ui()->DoLabel(&HeaderRect, SelectedMap.c_str(), 15.0f, TEXTALIGN_ML, TitleProps);
+
+	const bool SelectedSaved = SavedMaps.IsSaved(SelectedMap.c_str());
+	static CButtonContainer s_PanelSaveBtn;
+	const char *pSaveLabel = SelectedSaved ? "\u2605 En tu lista" : "\u2606 Guardar";
+	const ColorRGBA SaveCol = SelectedSaved ? ColorRGBA(0.75f, 0.58f, 0.12f, 0.8f) : ColorRGBA(0.2f, 0.45f, 0.75f, 0.7f);
+	if(DoButton_Menu(&s_PanelSaveBtn, pSaveLabel, 0, &SaveBtnRect, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f, 0.0f, SaveCol))
+	{
+		SavedMaps.ToggleSaveMap(SelectedMap.c_str());
+	}
+
+	// Interactive Live Map Preview
+	const float PreviewH = std::clamp(DetailsPanel.h * 0.42f, 92.0f, 175.0f);
+	DetailsPanel.HSplitTop(PreviewH, &PreviewRect, &DetailsPanel);
+	DetailsPanel.HSplitTop(6.0f, nullptr, &DetailsPanel);
+	m_ServerMapPreview.Render(PreviewRect, ColorRGBA(0.0f, 0.0f, 0.0f, 0.25f), false, true);
+
+	// Compact Map Details Card
+	const float SpecH = std::min(90.0f, std::max(50.0f, DetailsPanel.h * 0.48f));
+	DetailsPanel.HSplitTop(SpecH, &SpecRect, &TagsRect);
+	RenderMapSpecsCard(SpecRect, SelectedMap.c_str());
+
+	// Saved status & Tags section
+	TagsRect.HSplitTop(6.0f, nullptr, &TagsRect);
+	if(TagsRect.h >= 34.0f)
+	{
+		CUIRect TagsHeader;
+		TagsRect.HSplitTop(16.0f, &TagsHeader, &TagsRect);
+		TagsRect.HSplitTop(3.0f, nullptr, &TagsRect);
+
+		if(SelectedSaved)
+		{
+			Ui()->DoLabel(&TagsHeader, "Etiquetas en tu lista (clic para asignar/quitar):", 10.5f, TEXTALIGN_ML);
+		}
+		else
+		{
+			TextRender()->TextColor(ColorRGBA(0.78f, 0.82f, 0.88f, 0.9f));
+			Ui()->DoLabel(&TagsHeader, "No está en tu lista (clic en una etiqueta para guardar):", 10.5f, TEXTALIGN_ML);
+			TextRender()->TextColor(TextRender()->DefaultTextColor());
+		}
+
+		static std::vector<CButtonContainer> s_vVoteTagBtns;
+		const auto &vAllTags = SavedMaps.Tags();
+		if(s_vVoteTagBtns.size() < vAllTags.size())
+			s_vVoteTagBtns.resize(vAllTags.size());
+
+		CUIRect TagRow;
+		TagsRect.HSplitTop(20.0f, &TagRow, &TagsRect);
+		for(size_t i = 0; i < vAllTags.size(); ++i)
+		{
+			const float BtnW = std::min(110.0f, std::max(54.0f, TextRender()->TextWidth(10.0f, vAllTags[i].c_str()) + 16.0f));
+			if(TagRow.w < BtnW)
+			{
+				TagsRect.HSplitTop(4.0f, nullptr, &TagsRect);
+				if(TagsRect.h < 20.0f)
+					break;
+				TagsRect.HSplitTop(20.0f, &TagRow, &TagsRect);
+			}
+			CUIRect Btn;
+			TagRow.VSplitLeft(BtnW, &Btn, &TagRow);
+			TagRow.VSplitLeft(4.0f, nullptr, &TagRow);
+
+			const bool Assigned = SelectedSaved && SavedMaps.HasTag(SelectedMap.c_str(), vAllTags[i].c_str());
+			const ColorRGBA Col = Assigned ? ColorRGBA(0.2f, 0.65f, 0.35f, 0.75f) : ColorRGBA(1.0f, 1.0f, 1.0f, 0.2f);
+			if(DoButton_Menu(&s_vVoteTagBtns[i], vAllTags[i].c_str(), 0, &Btn, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 4.0f, 0.0f, Col))
+			{
+				if(SelectedSaved)
+					SavedMaps.ToggleMapTag(SelectedMap.c_str(), vAllTags[i].c_str());
+				else
+					SavedMaps.SetMapTag(SelectedMap.c_str(), vAllTags[i].c_str(), true);
+			}
+		}
+	}
+
+	return !ClickedQuickSave && s_ListBox.WasItemActivated();
 }
 
 bool CMenus::RenderServerControlKick(CUIRect MainView, bool FilterSpectators, bool UpdateScroll)
@@ -1027,6 +1399,9 @@ void CMenus::RenderServerControl(CUIRect MainView)
 	bool Searching = Ui()->DoEditBox_Search(&m_FilterInput, &QuickSearch, 14.0f, !Ui()->IsPopupOpen() && !GameClient()->m_GameConsole.IsActive());
 
 	// vote menu
+	if(s_ControlPage != EServerControlTab::SETTINGS)
+		m_ServerMapPreview.Clear();
+
 	bool Call = false;
 	if(s_ControlPage == EServerControlTab::SETTINGS)
 		Call = RenderServerControlServer(MainView, Searching);

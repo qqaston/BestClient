@@ -254,6 +254,49 @@ float DoZoomHandle(CUi *pUi, const void *pId, const CUIRect &Hit, float Current,
 		*pHandle = Handle;
 	return Current;
 }
+
+bool IsSafeMapName(const char *pName)
+{
+	if(pName == nullptr || pName[0] == '\0' || str_has_cc(pName))
+		return false;
+	const int Len = str_length(pName);
+	if(Len <= 0 || Len >= MAX_MAP_LENGTH)
+		return false;
+	if(str_find(pName, "/") != nullptr || str_find(pName, "\\") != nullptr || str_find(pName, "..") != nullptr)
+		return false;
+	return true;
+}
+
+struct SFindDownloadedMapCtx
+{
+	const char *m_pRawPrefix;
+	const char *m_pSanitizedPrefix;
+	char *m_pOutPath;
+	int m_OutPathSize;
+	bool m_Found = false;
+};
+
+int FindDownloadedMapCallback(const char *pName, int IsDir, int DirType, void *pUser)
+{
+	auto *pCtx = static_cast<SFindDownloadedMapCtx *>(pUser);
+	if(pCtx->m_Found || IsDir || !pName || !str_endswith_nocase(pName, ".map"))
+		return 0;
+
+	const auto MatchesPrefix = [&](const char *pPrefix) {
+		if(!pPrefix || !pPrefix[0])
+			return false;
+		const int PrefixLen = str_length(pPrefix);
+		return str_comp_nocase_num(pName, pPrefix, PrefixLen) == 0 && pName[PrefixLen] == '_';
+	};
+
+	if(MatchesPrefix(pCtx->m_pRawPrefix) || MatchesPrefix(pCtx->m_pSanitizedPrefix))
+	{
+		str_format(pCtx->m_pOutPath, pCtx->m_OutPathSize, "downloadedmaps/%s", pName);
+		pCtx->m_Found = true;
+		return 1;
+	}
+	return 0;
+}
 }
 
 struct SPreviewSlot
@@ -291,6 +334,7 @@ struct SPreviewCache
 
 struct SMapDifficulty
 {
+	std::string m_Name;
 	char m_aType[32]{};
 	int m_Stars = 0;
 	int m_Points = -1;
@@ -484,6 +528,32 @@ bool CServerMapPreview::TakeReveal()
 	return Reveal;
 }
 
+void CServerMapPreview::TickCatalog()
+{
+	EnsureMapDatabase(true);
+	PollMapDatabase();
+}
+
+bool CServerMapPreview::LookupCatalog(const char *pName, SMapCatalogInfo &Out) const
+{
+	if(pName == nullptr || pName[0] == '\0' || m_pMapDatabase == nullptr)
+		return false;
+	const SMapDifficulty *pEntry = m_pMapDatabase->Find(pName);
+	if(pEntry == nullptr)
+		return false;
+	Out.m_Name = pEntry->m_Name;
+	Out.m_Type = pEntry->m_aType;
+	Out.m_Stars = pEntry->m_Stars;
+	Out.m_Points = pEntry->m_Points;
+	Out.m_Mapper = pEntry->m_Mapper;
+	return true;
+}
+
+ColorRGBA CServerMapPreview::GetCategoryColor(const char *pCategory)
+{
+	return CategoryColor(pCategory);
+}
+
 void CServerMapPreview::Tick()
 {
 	const float Now = Client()->LocalTime();
@@ -541,6 +611,9 @@ void CServerMapPreview::Clear()
 	m_Expand = 0.0f;
 	m_SettledFrame = false;
 	m_LoadArmed = false;
+	m_PendingDownloadAt = -1.0f;
+	m_aPendingDownloadKey[0] = '\0';
+	m_aPendingDownloadMap[0] = '\0';
 	if(m_State == EState::EMPTY && m_pDownload == nullptr && m_pSlot == nullptr)
 		return;
 
@@ -656,6 +729,7 @@ void CServerMapPreview::AbortDownload()
 		m_pDownload->Abort();
 		m_pDownload.reset();
 	}
+	m_DownloadIsPreviewFile = false;
 }
 
 void CServerMapPreview::FormatKey(char *pKey, int KeySize, const CServerInfo *pInfo)
@@ -732,11 +806,107 @@ bool CServerMapPreview::StartDownload(const CServerInfo *pInfo)
 	str_format(m_aMapPath, sizeof(m_aMapPath), "downloadedmaps/%s_%s.map", pInfo->m_aMap, aSha256);
 
 	const int64_t MaxSize = pInfo->m_MapSize > 0 ? pInfo->m_MapSize : MAX_MAP_BYTES;
+	m_DownloadIsPreviewFile = false;
 	m_pDownload = HttpGetFile(aUrl, Storage(), m_aMapPath, IStorage::TYPE_SAVE);
 	m_pDownload->Timeout(CTimeout{g_Config.m_ClMapDownloadConnectTimeoutMs, 0, g_Config.m_ClMapDownloadLowSpeedLimit, g_Config.m_ClMapDownloadLowSpeedTime});
 	m_pDownload->MaxResponseSize(MaxSize);
 	m_pDownload->ExpectSha256(pInfo->m_MapSha256);
 	m_pDownload->SkipByFileTime(false);
+	m_pDownload->LogProgress(HTTPLOG::NONE);
+	Http()->Run(m_pDownload);
+	return true;
+}
+
+bool CServerMapPreview::FindLocalMapByName(const char *pMapName)
+{
+	if(!IsSafeMapName(pMapName))
+		return false;
+
+	const char *pCanonical = pMapName;
+	if(m_pMapDatabase != nullptr)
+	{
+		if(const SMapDifficulty *pEntry = m_pMapDatabase->Find(pMapName))
+		{
+			if(!pEntry->m_Name.empty() && IsSafeMapName(pEntry->m_Name.c_str()))
+				pCanonical = pEntry->m_Name.c_str();
+		}
+	}
+
+	const auto CheckName = [&](const char *pCandidate) {
+		if(!IsSafeMapName(pCandidate))
+			return false;
+
+		str_format(m_aMapPath, sizeof(m_aMapPath), "maps/%s.map", pCandidate);
+		if(Storage()->FileExists(m_aMapPath, IStorage::TYPE_ALL))
+			return true;
+
+		char aSanitized[MAX_MAP_LENGTH];
+		str_copy(aSanitized, pCandidate, sizeof(aSanitized));
+		str_sanitize_filename(aSanitized);
+
+		str_format(m_aMapPath, sizeof(m_aMapPath), "downloadedmaps/previews/%s.map", aSanitized);
+		if(Storage()->FileExists(m_aMapPath, IStorage::TYPE_SAVE))
+			return true;
+
+		SFindDownloadedMapCtx Ctx{pCandidate, aSanitized, m_aMapPath, static_cast<int>(sizeof(m_aMapPath)), false};
+		Storage()->ListDirectory(IStorage::TYPE_SAVE, "downloadedmaps", FindDownloadedMapCallback, &Ctx);
+		return Ctx.m_Found;
+	};
+
+	if(str_comp(pCanonical, pMapName) != 0 && CheckName(pCanonical))
+		return true;
+	return CheckName(pMapName);
+}
+
+bool CServerMapPreview::StartDownloadByName(const char *pMapName)
+{
+	if(!IsSafeMapName(pMapName))
+		return false;
+	if(str_has_cc(g_Config.m_ClMapDownloadUrl) || !str_startswith(g_Config.m_ClMapDownloadUrl, "https://"))
+		return false;
+
+	const char *pDownloadName = pMapName;
+	if(m_pMapDatabase != nullptr)
+	{
+		if(const SMapDifficulty *pEntry = m_pMapDatabase->Find(pMapName))
+		{
+			if(!pEntry->m_Name.empty() && IsSafeMapName(pEntry->m_Name.c_str()))
+				pDownloadName = pEntry->m_Name.c_str();
+		}
+	}
+
+	char aFilename[IO_MAX_PATH_LENGTH];
+	str_format(aFilename, sizeof(aFilename), "%s.map", pDownloadName);
+	char aEscaped[256];
+	EscapeUrl(aEscaped, aFilename);
+
+	char aBase[128];
+	str_copy(aBase, g_Config.m_ClMapDownloadUrl);
+	int Length = str_length(aBase);
+	while(Length > 0 && aBase[Length - 1] == '/')
+	{
+		aBase[Length - 1] = '\0';
+		--Length;
+	}
+	char aUrl[512];
+	if(Length + 1 + str_length(aEscaped) >= (int)sizeof(aUrl))
+		return false;
+	str_format(aUrl, sizeof(aUrl), "%s/%s", aBase, aEscaped);
+	if(str_startswith(aUrl, "https://") == nullptr)
+		return false;
+
+	char aSanitized[MAX_MAP_LENGTH];
+	str_copy(aSanitized, pDownloadName, sizeof(aSanitized));
+	str_sanitize_filename(aSanitized);
+	Storage()->CreateFolder("downloadedmaps/previews", IStorage::TYPE_SAVE);
+	str_format(m_aMapPath, sizeof(m_aMapPath), "downloadedmaps/previews/%s.map", aSanitized);
+
+	m_DownloadIsPreviewFile = true;
+	m_pDownload = HttpGetFile(aUrl, Storage(), m_aMapPath, IStorage::TYPE_SAVE);
+	m_pDownload->Timeout(CTimeout{g_Config.m_ClMapDownloadConnectTimeoutMs, 0, g_Config.m_ClMapDownloadLowSpeedLimit, g_Config.m_ClMapDownloadLowSpeedTime});
+	m_pDownload->MaxResponseSize(MAX_MAP_BYTES);
+	m_pDownload->SkipByFileTime(false);
+	m_pDownload->FailOnErrorStatus(false);
 	m_pDownload->LogProgress(HTTPLOG::NONE);
 	Http()->Run(m_pDownload);
 	return true;
@@ -862,12 +1032,18 @@ void CServerMapPreview::PollDownload()
 	if(m_State != EState::DOWNLOADING || m_pDownload == nullptr || !m_pDownload->Done())
 		return;
 
-	const bool Ok = m_pDownload->State() == EHttpState::DONE && Storage()->FileExists(m_aMapPath, IStorage::TYPE_SAVE);
+	const bool Ok = m_pDownload->State() == EHttpState::DONE && m_pDownload->StatusCode() == 200 && Storage()->FileExists(m_aMapPath, IStorage::TYPE_SAVE);
+	const bool IsPreviewFile = m_DownloadIsPreviewFile;
+	m_DownloadIsPreviewFile = false;
 	m_pDownload.reset();
 	if(Ok && LoadMap())
 		m_State = EState::READY;
 	else
+	{
+		if(IsPreviewFile && m_aMapPath[0] != '\0')
+			Storage()->RemoveFile(m_aMapPath, IStorage::TYPE_SAVE);
 		m_State = EState::FAILED;
+	}
 }
 
 void CServerMapPreview::MarkUnavailable(const CServerInfo *pInfo)
@@ -892,6 +1068,10 @@ void CServerMapPreview::MarkUnavailable(const CServerInfo *pInfo)
 
 void CServerMapPreview::SetServer(const CServerInfo *pInfo)
 {
+	m_PendingDownloadAt = -1.0f;
+	m_aPendingDownloadKey[0] = '\0';
+	m_aPendingDownloadMap[0] = '\0';
+
 	if(pInfo == nullptr || pInfo->m_aMap[0] == '\0')
 	{
 		MarkUnavailable(pInfo);
@@ -928,6 +1108,105 @@ void CServerMapPreview::SetServer(const CServerInfo *pInfo)
 	}
 	m_aMapPath[0] = '\0';
 	m_State = EState::FAILED;
+}
+
+void CServerMapPreview::SetMapByName(const char *pMapName)
+{
+	TickCatalog();
+	m_Expanded = false;
+	m_Expand = 0.0f;
+	m_OpenAt = -1.0f;
+	m_aPendingAddress[0] = '\0';
+	m_aShownAddress[0] = '\0';
+
+	if(pMapName == nullptr || pMapName[0] == '\0')
+	{
+		AbortDownload();
+		ParkSlot();
+		m_State = EState::EMPTY;
+		m_aKey[0] = '\0';
+		m_aMapName[0] = '\0';
+		m_aMapPath[0] = '\0';
+		m_PendingDownloadAt = -1.0f;
+		m_aPendingDownloadKey[0] = '\0';
+		m_aPendingDownloadMap[0] = '\0';
+		return;
+	}
+
+	if(ServerBrowser() != nullptr)
+	{
+		for(int i = 0; i < ServerBrowser()->NumServers(); ++i)
+		{
+			const CServerInfo *pInfo = ServerBrowser()->Get(i);
+			if(pInfo != nullptr && str_comp_nocase(pInfo->m_aMap, pMapName) == 0 && (pInfo->m_HasMapSha256 || pInfo->m_aMapUrl[0] != '\0'))
+			{
+				SetServer(pInfo);
+				return;
+			}
+		}
+	}
+
+	char aLower[MAX_MAP_LENGTH];
+	str_utf8_tolower(pMapName, aLower, sizeof(aLower));
+	char aKey[sizeof(m_aKey)];
+	str_format(aKey, sizeof(aKey), "name\n%s", aLower);
+
+	if(str_comp(aKey, m_aKey) == 0)
+	{
+		if(m_State == EState::DOWNLOADING)
+		{
+			PollDownload();
+			return;
+		}
+		if(m_State == EState::EMPTY && m_PendingDownloadAt >= 0.0f && str_comp(m_aPendingDownloadKey, aKey) == 0)
+		{
+			if(Client()->GlobalTime() >= m_PendingDownloadAt)
+			{
+				m_PendingDownloadAt = -1.0f;
+				m_aPendingDownloadKey[0] = '\0';
+				if(StartDownloadByName(m_aPendingDownloadMap))
+					m_State = EState::DOWNLOADING;
+				else
+					m_State = EState::FAILED;
+				m_aPendingDownloadMap[0] = '\0';
+			}
+			return;
+		}
+		if(m_State == EState::READY || m_State == EState::FAILED)
+			return;
+	}
+
+	m_PendingDownloadAt = -1.0f;
+	m_aPendingDownloadKey[0] = '\0';
+	m_aPendingDownloadMap[0] = '\0';
+
+	if(TakeCached(aKey))
+		return;
+
+	AbortDownload();
+	ParkSlot();
+	str_copy(m_aKey, aKey);
+	str_copy(m_aMapName, pMapName);
+	m_Zoom = ZOOM_MAX;
+
+	if(FindLocalMapByName(pMapName))
+	{
+		m_State = LoadMap() ? EState::READY : EState::FAILED;
+		return;
+	}
+
+	if(!IsSafeMapName(pMapName))
+	{
+		m_aMapPath[0] = '\0';
+		m_State = EState::FAILED;
+		return;
+	}
+
+	str_copy(m_aPendingDownloadKey, aKey);
+	str_copy(m_aPendingDownloadMap, pMapName);
+	m_PendingDownloadAt = Client()->GlobalTime() + 0.20f;
+	m_aMapPath[0] = '\0';
+	m_State = EState::EMPTY;
 }
 
 const char *CServerMapPreview::StatusText() const
@@ -1059,7 +1338,7 @@ void CServerMapPreview::RenderMap(const CUIRect &Rect)
 		Ui()->ClipEnable(&SavedClip);
 }
 
-void CServerMapPreview::Render(CUIRect Rect, ColorRGBA FrameColor)
+void CServerMapPreview::Render(CUIRect Rect, ColorRGBA FrameColor, bool AllowResize, bool ShowDifficulty)
 {
 	if(Rect.h < 4.0f || Rect.w < 16.0f)
 		return;
@@ -1086,37 +1365,46 @@ void CServerMapPreview::Render(CUIRect Rect, ColorRGBA FrameColor)
 	ZoomT = DoZoomHandle(Ui(), &s_Zoom, ZoomHit, ZoomT, &Handle);
 	m_Zoom = std::clamp(std::exp(LogMin + ZoomT * LogSpan), ZOOM_MIN, ZOOM_MAX);
 
-	CUIRect Grip;
-	Grip.w = RESIZE_GRIP;
-	Grip.h = RESIZE_GRIP;
-	Grip.x = Map.x + Map.w - Grip.w;
-	Grip.y = Map.y + Map.h - Grip.h;
-	static CButtonContainer s_Resize;
-	Ui()->DoDraggableButtonLogic(&s_Resize, 0, &Grip, nullptr, nullptr);
-	const bool Resizing = Ui()->CheckActiveItem(&s_Resize);
-	if(Resizing && Ui()->MouseButton(0))
+	CUIRect Grip{};
+	bool Resizing = false;
+	if(AllowResize)
 	{
-		const CUIRect *pScreen = Ui()->Screen();
-		const float WindowH = std::max(1, Graphics()->WindowHeight());
-		m_PreviewHeight = std::clamp(m_PreviewHeight + Ui()->MouseDeltaY() * pScreen->h / WindowH, HEIGHT_MIN, HEIGHT_MAX);
+		Grip.w = RESIZE_GRIP;
+		Grip.h = RESIZE_GRIP;
+		Grip.x = Map.x + Map.w - Grip.w;
+		Grip.y = Map.y + Map.h - Grip.h;
+		static CButtonContainer s_Resize;
+		Ui()->DoDraggableButtonLogic(&s_Resize, 0, &Grip, nullptr, nullptr);
+		Resizing = Ui()->CheckActiveItem(&s_Resize);
+		if(Resizing && Ui()->MouseButton(0))
+		{
+			const CUIRect *pScreen = Ui()->Screen();
+			const float WindowH = std::max(1, Graphics()->WindowHeight());
+			m_PreviewHeight = std::clamp(m_PreviewHeight + Ui()->MouseDeltaY() * pScreen->h / WindowH, HEIGHT_MIN, HEIGHT_MAX);
+		}
 	}
 
 	if(!Resizing)
 		HandleInput(PanRect, Map, Grip);
+	const float Radius = std::min(CORNER_RADIUS, Map.h * 0.5f);
 	if(m_State == EState::READY)
 	{
 		RenderMap(Map);
-		const float Radius = std::min(CORNER_RADIUS, Map.h * 0.5f);
 		const ColorRGBA Backdrop(0.10f, 0.10f, 0.11f, 1.0f);
 		DrawOutsideRoundedCorners(Graphics(), Map.x, Map.y, Map.w, Map.h, Radius, Backdrop);
 		DrawOutsideRoundedCorners(Graphics(), Map.x, Map.y, Map.w, Map.h, Radius, FrameColor);
+	}
+	else if(!AllowResize)
+	{
+		Map.Draw(ColorRGBA(0.08f, 0.08f, 0.10f, 0.85f), IGraphics::CORNER_ALL, Radius);
 	}
 	CUIRect Rail;
 	ZoomHit.VMargin(std::max(0.0f, (ZoomHit.w - 6.0f) * 0.5f), &Rail);
 	Rail.Draw(ColorRGBA(1.0f, 1.0f, 1.0f, 0.25f), IGraphics::CORNER_ALL, Rail.w * 0.5f);
 	Handle.Draw(CUi::ms_ScrollBarColorFunction.GetColor(Ui()->CheckActiveItem(&s_Zoom), Ui()->HotItem() == &s_Zoom), IGraphics::CORNER_ALL, Handle.w * 0.5f);
-	RenderDifficulty(Map);
-	if(Map.h >= RESIZE_GRIP && Map.w >= RESIZE_GRIP * 2.0f)
+	if(ShowDifficulty)
+		RenderDifficulty(Map);
+	if(AllowResize && Map.h >= RESIZE_GRIP && Map.w >= RESIZE_GRIP * 2.0f)
 		DrawResizeGrip(Graphics(), Map.x + Map.w, Map.y + Map.h);
 	if(m_State != EState::READY)
 	{
@@ -1235,6 +1523,7 @@ bool ParseMapCatalog(const char *pJsonData, unsigned Length, TMapCatalog &Entrie
 			return;
 
 		SMapDifficulty Entry;
+		Entry.m_Name = Name.u.string.ptr;
 		const json_value &Type = Item["type"];
 		const json_value &Server = Item["server"];
 		const json_value *pType = Type.type == json_string ? &Type : (Server.type == json_string ? &Server : nullptr);

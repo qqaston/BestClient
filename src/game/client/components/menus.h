@@ -809,6 +809,7 @@ public:
 		PAGE_GHOST,
 		PAGE_CHANGELOG, // bestclient
 		PAGE_SAVED_MAPS, // bestclient
+		PAGE_NOTES, // fclient
 
 		PAGE_LENGTH,
 	};
@@ -842,6 +843,7 @@ public:
 		SETTINGS_ASSETS,
 		SETTINGS_TCLIENT, // TClient
 		SETTINGS_BESTCLIENT, // bestclient
+		SETTINGS_FCLIENT, // fclient
 		SETTINGS_PROFILES, // TClient
 		SETTINGS_CONFIGS, // TClient
 		SETTINGS_CREDITS,
@@ -880,6 +882,7 @@ public:
 		SMALL_TAB_BROWSER_FRIENDS,
 		SMALL_TAB_CHANGELOG, // bestclient
 		SMALL_TAB_SAVED_MAPS, // bestclient
+		SMALL_TAB_NOTES, // fclient
 
 		SMALL_TAB_LENGTH,
 	};
@@ -1031,6 +1034,14 @@ private:
 	void RenderSettingsBestClientInfo(CUIRect MainView); // bestclient
 	void RenderChangelog(CUIRect MainView); // bestclient
 	void RenderSavedMaps(CUIRect MainView); // bestclient
+	void RenderNotes(CUIRect MainView); // fclient
+	void RenderSettingsFClient(CUIRect MainView); // fclient
+	void RenderSettingsFClientGeneral(CUIRect MainView); // fclient
+	void RenderSettingsFClientInfo(CUIRect MainView); // fclient
+	bool ExtractVoteMapName(const char *pDescription, std::string &OutMapName) const; // bestclient
+	int FindVoteOptionIndexForMap(const char *pMapName) const; // bestclient
+	bool VoteMapFromSaved(const char *pMapName); // bestclient
+	void RenderMapSpecsCard(CUIRect Rect, const char *pMapName); // bestclient
 	void RenderSettingsBestClientConfigPresets(CUIRect MainView); // bestclient
 	void RenderSettingsBestClientChatMediaBlock(CUIRect &Column); // bestclient
 	void RenderPopupStylePicker(CUIRect Box); // bestclient
@@ -1169,9 +1180,11 @@ public:
 	int GetBestClientSettingsTab() const;
 	void SetTClientSettingsTab(int Tab);
 	int GetTClientSettingsTab() const;
+	void SetFClientSettingsTab(int Tab); // fclient
+	int GetFClientSettingsTab() const; // fclient
 	void RenderSettingsNavNewStyle(CUIRect &TabBar);
 	void RenderSettingsPage(CUIRect MainView);
-	void RenderSettingsPageAt(CUIRect MainView, int SettingsPage, int TClientTab, int BestClientTab);
+	void RenderSettingsPageAt(CUIRect MainView, int SettingsPage, int TClientTab, int BestClientTab, int FClientTab = 0);
 	void RenderSettingsContentNewStyle(CUIRect MainView);
 	void RenderSettingsContentLegacyStyle(CUIRect MainView);
 	// bestclient

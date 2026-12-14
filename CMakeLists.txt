@@ -97,6 +97,11 @@ endif()
 
 # </BestClient>
 
+set(FCLIENT_VERSION "" CACHE STRING "Override fClient/BestClient version string")
+if(NOT FCLIENT_VERSION STREQUAL "")
+  add_compile_definitions(BESTCLIENT_VERSION="${FCLIENT_VERSION}")
+endif()
+
 set(ORIGINAL_CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH})
 set(OWN_CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} ${PROJECT_SOURCE_DIR}/cmake)
 set(CMAKE_MODULE_PATH ${OWN_CMAKE_MODULE_PATH})
@@ -3070,6 +3075,10 @@ if(CLIENT)
     components/bestclient/ego_finished_maps.cpp
     components/bestclient/saved_maps.cpp
     components/bestclient/saved_maps.h
+    components/bestclient/notes.cpp
+    components/bestclient/notes.h
+    components/bestclient/menus_fclient.cpp
+    components/bestclient/menus_notes.cpp
     components/bestclient/menus_saved_maps.cpp
     components/bestclient/ego_finished_maps.h
     components/bestclient/legit_finished_maps.cpp
