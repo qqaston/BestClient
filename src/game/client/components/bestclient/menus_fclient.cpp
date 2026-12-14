@@ -222,9 +222,9 @@ void CMenus::RenderSettingsFClientInfo(CUIRect MainView)
 	LeftView.HSplitTop(LineSize * 2.0f, &Button, &LeftView);
 	Button.VSplitMid(&ButtonLeft, &ButtonRight, MarginSmall);
 	if(DoButtonLineSize_Menu(&s_GithubButton, "GitHub", 0, &ButtonLeft, LineSize, false, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f, ColorRGBA(0.0f, 0.0f, 0.0f, 0.25f)))
-		Client()->ViewLink("https://github.com/qqaston/BestClient");
+		Client()->ViewLink("https://github.com/qqaston/fClient-DDNet");
 	if(DoButtonLineSize_Menu(&s_ReleasesButton, "Releases", 0, &ButtonRight, LineSize, false, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f, ColorRGBA(0.0f, 0.0f, 0.0f, 0.25f)))
-		Client()->ViewLink("https://github.com/qqaston/BestClient/releases/latest");
+		Client()->ViewLink("https://github.com/qqaston/fClient-DDNet/releases/latest");
 
 #if defined(CONF_AUTOUPDATE)
 	LeftView.HSplitTop(MarginSmall, nullptr, &LeftView);

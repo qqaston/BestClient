@@ -35,8 +35,8 @@ static bool StrEndsWithNoCase(const char *pStr, const char *pSuffix)
 	return str_comp_nocase(pStr + StrLen - SuffixLen, pSuffix) == 0;
 }
 
-static constexpr const char *GITHUB_RELEASES_URL = "https://api.github.com/repos/qqaston/BestClient/releases?per_page=10";
-static constexpr const char *GITHUB_LATEST_RELEASE_URL = "https://github.com/qqaston/BestClient/releases/latest";
+static constexpr const char *GITHUB_RELEASES_URL = "https://api.github.com/repos/qqaston/fClient-DDNet/releases?per_page=10";
+static constexpr const char *GITHUB_LATEST_RELEASE_URL = "https://github.com/qqaston/fClient-DDNet/releases/latest";
 #if defined(CONF_PLATFORM_LINUX)
 static constexpr const char *UPDATE_ARCHIVE_PATH = "update/bestclient-release.tar.xz";
 #else

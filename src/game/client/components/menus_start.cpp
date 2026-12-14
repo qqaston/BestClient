@@ -78,7 +78,7 @@ void CMenusStart::RenderStartMenu(CUIRect MainView)
 	ExtMenu.HSplitBottom(20.0f, &ExtMenu, &Button);
 	static CButtonContainer s_TryLightButton;
 	if(GameClient()->m_Menus.DoButton_Menu(&s_TryLightButton, BcLocalize("Try Light"), 0, &Button, BUTTONFLAG_LEFT, nullptr, IGraphics::CORNER_ALL, 5.0f, 0.0f, ColorRGBA(0.0f, 0.0f, 0.0f, 0.25f)))
-		Client()->ViewLink("https://github.com/qqaston/BestClient");
+		Client()->ViewLink("https://github.com/qqaston/fClient-DDNet");
 	{
 		BcMenuBadges::SBadge CornerNew = BcMenuBadges::New;
 		CornerNew.m_FontSize = 8.0f;
