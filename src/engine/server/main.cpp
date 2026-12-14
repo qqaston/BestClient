@@ -21,6 +21,13 @@
 #include <engine/storage.h>
 
 #include <game/version.h>
+// bestclient
+#include <game/server/bestclient/training_server.h>
+// bestclient
+
+#if defined(CONF_FAMILY_UNIX)
+#include <sys/stat.h>
+#endif
 
 #include <mutex>
 #include <vector>
@@ -171,6 +178,18 @@ int main(int argc, const char **argv)
 	// register all console commands
 	pServer->RegisterCommands();
 
+	// bestclient
+	const bool Training = argc > 1 && str_comp(argv[1], "--bc-training-v1") == 0;
+	if(Training)
+	{
+#if defined(CONF_FAMILY_UNIX)
+		umask(S_IRWXG | S_IRWXO);
+#endif
+		if(argc != 4 || !TrainingServer().Configure(pStorage, argv[2], argv[3]))
+			return -1;
+	}
+	else
+	// bestclient
 	// execute autoexec file
 	if(pStorage->FileExists(AUTOEXEC_SERVER_FILE, IStorage::TYPE_ALL))
 	{
@@ -182,7 +201,9 @@ int main(int argc, const char **argv)
 	}
 
 	// parse the command line arguments
-	if(argc > 1)
+	// bestclient
+	if(!Training && argc > 1)
+	// bestclient
 		pConsole->ParseArguments(argc - 1, &argv[1]);
 
 	pConfigManager->SetReadOnly("sv_max_clients", true);

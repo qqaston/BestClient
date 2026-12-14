@@ -59,6 +59,9 @@ public:
 	void SetServer(const CServerInfo *pInfo);
 	void SetMapByName(const char *pMapName);
 	void Render(CUIRect Rect, ColorRGBA FrameColor, bool AllowResize = true, bool ShowDifficulty = true);
+	bool LoadLocal(const char *pName, const char *pPath);
+	void RenderLocal(const CUIRect &Rect, vec2 Center, float TileSize);
+	void RoundCorners(const CUIRect &Rect, ColorRGBA Surface, float Radius);
 	bool ResolveVoteThumbnail(const char *pName, const char *pMapper, int Stars, std::string &Url);
 
 private:

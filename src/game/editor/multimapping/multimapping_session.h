@@ -8,11 +8,14 @@
 #include <base/net.h>
 #include <base/system.h>
 #include <map>
+#include <memory>
 #include <deque>
 #include <utility>
 #include <vector>
 
 class CLayerTiles;
+class CEditorHistory;
+class IEditorAction;
 
 class CMultiMappingSession : public CEditorComponent
 {
@@ -59,7 +62,11 @@ public:
 	void NotifyQuadPointProp(int GroupIdx, int LayerIdx, int QuadIdx, int PointIdx, int Prop, int Value);
 	void NotifyLayerFlags(int GroupIdx, int LayerIdx, int Flags);
 	void NotifyGroupProp(int GroupIdx, int PropId, int Value);
-	void NotifySettingAdd(const char *pCmd);
+	void NotifySettingAdd(int CmdIdx, const char *pCmd);
+	bool RequestHistory(CEditorHistory *pHistory, bool Undo);
+	void NotifyEnvelopeDelete(int Index);
+	void NotifyEnvelopeInsert(int Index, bool Restore);
+	void NotifyEnvelopeMove(int From, int To);
 	void NotifySettingDel(int CmdIdx);
 	void NotifySettingEdit(int CmdIdx, const char *pCmd);
 	void NotifySettingMove(int CmdIdx, int Direction);
@@ -68,7 +75,9 @@ public:
 	bool IsLive() const { return m_State == STATE_LIVE && m_MapReady; }
 	bool FindGroupAndLayer(const void *pLayerPtr, int &GroupIdx, int &LayerIdx) const;
 
-	static CUi::EPopupMenuFunctionResult PopupMultiMapping(void *pContext, CUIRect View, bool Active);
+	void OpenPopup(const CUIRect &Button);
+	void UpdatePopup();
+
 	static CUi::EPopupMenuFunctionResult PopupMultiMappingMain(void *pContext, CUIRect View, bool Active);
 	static CUi::EPopupMenuFunctionResult PopupMultiMappingCreate(void *pContext, CUIRect View, bool Active);
 	static CUi::EPopupMenuFunctionResult PopupMultiMappingJoin(void *pContext, CUIRect View, bool Active);
@@ -251,7 +260,7 @@ public:
 	void SendQuadPointProp(int GroupIdx, int LayerIdx, int QuadIdx, int PointIdx, int Prop, int Value);
 	void SendLayerFlags(int GroupIdx, int LayerIdx, int Flags);
 	void SendGroupProp(int GroupIdx, int PropId, int Value);
-	void SendSettingAdd(const char *pCmd);
+	void SendSettingAdd(int CmdIdx, const char *pCmd);
 	void SendSettingDel(int CmdIdx);
 	void SendSettingEdit(int CmdIdx, const char *pCmd);
 	void SendSettingMove(int CmdIdx, int Direction);
@@ -269,6 +278,24 @@ public:
 	void AppendAuth(std::vector<uint8_t> &vPacket) const;
 
 private:
+	SPopupMenuId m_PopupId;
+	float PopupHeight() const;
+	float PopupErrorHeight() const;
+	bool ShowsPopupRosterSlot(int Slot) const;
+	bool ShowsPopupTransfer() const;
+	static CUi::EPopupMenuFunctionResult PopupMultiMapping(void *pContext, CUIRect View, bool Active);
+
+	CEditorHistory *m_pRequestedHistory = nullptr;
+	std::weak_ptr<IEditorAction> m_pRequestedAction;
+	int m_HistorySteps = 0;
+	bool m_HistoryRequested = false;
+	bool m_ExecutingHistory = false;
+	bool m_EndHistory = false;
+	bool m_RemoteEvent = false;
+	void RunHistory();
+	void InvalidateHistory(const uint8_t *pData);
+	void UpdateEnvelopeCache(int Index, int Other, bool Move);
+	void ExcludeTiles(CLayerTiles *pLayer, int X, int Y, int Count);
 	void TriggerEnvelopeResync();
 };
 

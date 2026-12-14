@@ -325,8 +325,12 @@ void CItems::RenderLaser(const CLaserData *pCurrent, bool IsPredicted)
 
 	float Alpha = IsOtherTeam ? g_Config.m_ClShowOthersAlpha / 100.0f : 1.f;
 
-	const ColorRGBA OuterColor = color_cast<ColorRGBA>(ColorHSLA(ColorOut).WithAlpha(Alpha));
-	const ColorRGBA InnerColor = color_cast<ColorRGBA>(ColorHSLA(ColorIn).WithAlpha(Alpha));
+	// bestclient
+	ColorRGBA Door;
+	const bool TrainingDoor = Type == LASERTYPE_DOOR && GameClient()->m_Training.DoorColor(pCurrent->m_SwitchNumber, pCurrent->m_From, pCurrent->m_To, Door);
+	const ColorRGBA OuterColor = TrainingDoor ? Door : color_cast<ColorRGBA>(ColorHSLA(ColorOut).WithAlpha(Alpha));
+	const ColorRGBA InnerColor = TrainingDoor ? ColorRGBA(0.55f + Door.r * 0.45f, 0.55f + Door.g * 0.45f, 0.55f + Door.b * 0.45f, Alpha) : color_cast<ColorRGBA>(ColorHSLA(ColorIn).WithAlpha(Alpha));
+	// bestclient
 
 	float Ticks;
 	float TicksHead = Client()->GameTick(g_Config.m_ClDummy);
@@ -355,10 +359,10 @@ void CItems::RenderLaser(const CLaserData *pCurrent, bool IsPredicted)
 	if(!GameClient()->OptimizerAllowRenderPos((pCurrent->m_From + pCurrent->m_To) * 0.5f))
 		return;
 	// bestclient
-	RenderLaser(pCurrent->m_From, pCurrent->m_To, OuterColor, InnerColor, Ticks, TicksHead, Type);
+	RenderLaser(pCurrent->m_From, pCurrent->m_To, OuterColor, InnerColor, Ticks, TicksHead, Type, TrainingDoor); // bestclient
 }
 
-void CItems::RenderLaser(vec2 From, vec2 Pos, ColorRGBA OuterColor, ColorRGBA InnerColor, float TicksBody, float TicksHead, int Type) const
+void CItems::RenderLaser(vec2 From, vec2 Pos, ColorRGBA OuterColor, ColorRGBA InnerColor, float TicksBody, float TicksHead, int Type, bool TrainingDoor) const // bestclient
 {
 	float Len = distance(Pos, From);
 	// bestclient
@@ -422,10 +426,17 @@ void CItems::RenderLaser(vec2 From, vec2 Pos, ColorRGBA OuterColor, ColorRGBA In
 	{
 		Graphics()->TextureClear();
 		Graphics()->QuadsSetRotation(0);
-		Graphics()->SetColor(OuterColor);
-		Graphics()->RenderQuadContainerEx(m_ItemsQuadContainerIndex, m_DoorHeadOffset, 1, Pos.x - 8.0f, Pos.y - 8.0f);
-		Graphics()->SetColor(InnerColor);
-		Graphics()->RenderQuadContainerEx(m_ItemsQuadContainerIndex, m_DoorHeadOffset, 1, Pos.x - 6.0f, Pos.y - 6.0f, 6.f / 8.f, 6.f / 8.f);
+		// bestclient
+		auto Endpoint = [&](vec2 Center) {
+			Graphics()->SetColor(OuterColor);
+			Graphics()->RenderQuadContainerEx(m_ItemsQuadContainerIndex, m_DoorHeadOffset, 1, Center.x - 8.0f, Center.y - 8.0f);
+			Graphics()->SetColor(InnerColor);
+			Graphics()->RenderQuadContainerEx(m_ItemsQuadContainerIndex, m_DoorHeadOffset, 1, Center.x - 6.0f, Center.y - 6.0f, 6.f / 8.f, 6.f / 8.f);
+		};
+		Endpoint(Pos);
+		if(TrainingDoor && Len > 0)
+			Endpoint(From);
+		// bestclient
 	}
 	else if(Type == LASERTYPE_DRAGGER)
 	{
@@ -485,6 +496,10 @@ void CItems::OnRender()
 	if(Client()->State() != IClient::STATE_ONLINE && Client()->State() != IClient::STATE_DEMOPLAYBACK)
 		return;
 
+	// bestclient
+	if(GameClient()->m_Training.Active())
+		GameClient()->m_Training.RenderWorld();
+	// bestclient
 	bool IsSuper = GameClient()->IsLocalCharSuper();
 	int Ticks = Client()->GameTick(g_Config.m_ClDummy) % Client()->GameTickSpeed();
 	bool BlinkingPickup = (Ticks % 22) < 4;
@@ -657,6 +672,11 @@ void CItems::OnRender()
 			}
 			else if(Data.m_Type == LASERTYPE_DOOR)
 			{
+				// bestclient
+				ColorRGBA Door;
+				if(Inactive && GameClient()->m_Training.DoorColor(Data.m_SwitchNumber, Data.m_From, Data.m_To, Door))
+					continue;
+				// bestclient
 				if(Data.m_Predict && (Inactive || IsSuper))
 				{
 					Data.m_From.x = Data.m_To.x;
